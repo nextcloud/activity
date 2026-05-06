@@ -1460,4 +1460,198 @@ class FilesHooksTest extends TestCase {
 
 		$filesHooks->unShare($share);
 	}
+
+	// -----------------------------------------------------------------------
+	// fileMove / fileMovePost
+	// -----------------------------------------------------------------------
+
+	public function testFileMoveIgnoresPartFiles(): void {
+		$filesHooks = $this->getFilesHooks(['getSourcePathAndOwner']);
+		$filesHooks->expects($this->never())->method('getSourcePathAndOwner');
+
+		$filesHooks->fileMove($this->getNodeMock(42, '/user/files/foo/bar.part'), $this->getNodeMock(42, '/user/files/foo/bar.txt'));
+		$this->assertSame(false, self::invokePrivate($filesHooks, 'moveCase'));
+
+		$filesHooks->fileMove($this->getNodeMock(42, '/user/files/foo/bar.txt'), $this->getNodeMock(42, '/user/files/foo/bar.part'));
+		$this->assertSame(false, self::invokePrivate($filesHooks, 'moveCase'));
+	}
+
+	public function testFileMoveSetsCaseRename(): void {
+		// Same dir → rename; no file lookups needed
+		$filesHooks = $this->getFilesHooks(['getSourcePathAndOwner']);
+		$filesHooks->expects($this->never())->method('getSourcePathAndOwner');
+
+		$filesHooks->fileMove($this->getNodeMock(42, '/user/files/a/b'), $this->getNodeMock(42, '/user/files/a/c'));
+		$this->assertSame('rename', self::invokePrivate($filesHooks, 'moveCase'));
+	}
+
+	public function testFileMoveSetsCaseMoveUp(): void {
+		$filesHooks = $this->getFilesHooks(['getSourcePathAndOwner', 'getUserPathsFromPath', 'getAffectedUsersFromCachedMounts']);
+		$filesHooks->method('getSourcePathAndOwner')->willReturn(['/a', 'owner', 1]);
+		$filesHooks->method('getUserPathsFromPath')->willReturn(['users' => ['user' => '/a'], 'remotes' => []]);
+
+		$filesHooks->fileMove($this->getMovedNodeMock('/user/files/a/b/c'), $this->getNodeMock(42, '/user/files/a/c'));
+		$this->assertSame('moveUp', self::invokePrivate($filesHooks, 'moveCase'));
+	}
+
+	public function testFileMoveSetsCaseMoveDown(): void {
+		$filesHooks = $this->getFilesHooks(['getSourcePathAndOwner', 'getUserPathsFromPath', 'getAffectedUsersFromCachedMounts']);
+		$filesHooks->method('getSourcePathAndOwner')->willReturn(['/a', 'owner', 1]);
+		$filesHooks->method('getUserPathsFromPath')->willReturn(['users' => ['user' => '/a'], 'remotes' => []]);
+
+		$filesHooks->fileMove($this->getMovedNodeMock('/user/files/a/b'), $this->getNodeMock(42, '/user/files/a/c/b'));
+		$this->assertSame('moveDown', self::invokePrivate($filesHooks, 'moveCase'));
+	}
+
+	public function testFileMoveAbortsWhenParentNotFound(): void {
+		$filesHooks = $this->getFilesHooks(['getSourcePathAndOwner', 'getUserPathsFromPath']);
+		$filesHooks->method('getSourcePathAndOwner')->willReturn(['/a', 'owner', 0]);
+		$filesHooks->expects($this->never())->method('getUserPathsFromPath');
+
+		$filesHooks->fileMove($this->getMovedNodeMock('/user/files/a/b/c'), $this->getNodeMock(42, '/user/files/a/d/c'));
+		$this->assertSame(false, self::invokePrivate($filesHooks, 'moveCase'));
+	}
+
+	public function testFileMovePostDoesNothingWhenMoveCaseFalse(): void {
+		$filesHooks = $this->getFilesHooks(['fileRenaming', 'fileMoving']);
+		self::invokePrivate($filesHooks, 'moveCase', [false]);
+
+		$filesHooks->expects($this->never())->method('fileRenaming');
+		$filesHooks->expects($this->never())->method('fileMoving');
+
+		$filesHooks->fileMovePost($this->getNodeMock(42, '/user/files/old'), $this->getNodeMock(42, '/user/files/new'));
+		$this->assertSame(false, self::invokePrivate($filesHooks, 'moveCase'));
+	}
+
+	public static function dataFileMovePostMoveCases(): array {
+		return [
+			['moveUp'],
+			['moveDown'],
+			['moveCross'],
+		];
+	}
+
+	#[DataProvider('dataFileMovePostMoveCases')]
+	public function testFileMovePostDispatchesMoving(string $case): void {
+		$filesHooks = $this->getFilesHooks(['fileRenaming', 'fileMoving']);
+		self::invokePrivate($filesHooks, 'moveCase', [$case]);
+
+		$source = $this->getNodeMock(42, '/user/files/old/path');
+		$target = $this->getNodeMock(42, '/user/files/new/path');
+		$filesHooks->expects($this->never())->method('fileRenaming');
+		$filesHooks->expects($this->once())->method('fileMoving')->with($source, $target);
+
+		$filesHooks->fileMovePost($source, $target);
+		$this->assertSame(false, self::invokePrivate($filesHooks, 'moveCase'));
+	}
+
+	// -----------------------------------------------------------------------
+	// generateDeleteActivities / generateAddActivities / generateMoveActivities
+	// -----------------------------------------------------------------------
+
+	public function testGenerateDeleteActivitiesNoOp(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser']);
+		$filesHooks->expects($this->never())->method('addNotificationsForUser');
+
+		self::invokePrivate($filesHooks, 'generateDeleteActivities', [[], [], 1, 'old.txt', [], []]);
+	}
+
+	public function testGenerateDeleteActivitiesCurrentUserGetsSelfSubject(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser', 'startActivityTransaction', 'commitActivityTransaction']);
+		$filesHooks->method('startActivityTransaction')->willReturn(false);
+
+		$filesHooks->expects($this->once())
+			->method('addNotificationsForUser')
+			->with('user', 'deleted_self', $this->anything(), 1, '/home/old.txt', true, false, true, Files::TYPE_SHARE_DELETED);
+
+		self::invokePrivate($filesHooks, 'generateDeleteActivities', [['user'], ['user' => '/home'], 1, 'old.txt', ['user' => false], ['user' => true]]);
+	}
+
+	public function testGenerateDeleteActivitiesOtherUserGetsBySubject(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser', 'startActivityTransaction', 'commitActivityTransaction']);
+		$filesHooks->method('startActivityTransaction')->willReturn(false);
+
+		$filesHooks->expects($this->once())
+			->method('addNotificationsForUser')
+			->with('other', 'deleted_by', $this->anything(), 1, '/home/old.txt', true, false, true, Files::TYPE_SHARE_DELETED);
+
+		self::invokePrivate($filesHooks, 'generateDeleteActivities', [['other'], ['other' => '/home'], 1, 'old.txt', ['other' => false], ['other' => true]]);
+	}
+
+	public function testGenerateAddActivitiesNoOp(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser']);
+		$filesHooks->expects($this->never())->method('addNotificationsForUser');
+
+		self::invokePrivate($filesHooks, 'generateAddActivities', [[], [], 1, 'new.txt', [], []]);
+	}
+
+	public function testGenerateAddActivitiesCurrentUserGetsSelfSubject(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser', 'startActivityTransaction', 'commitActivityTransaction']);
+		$filesHooks->method('startActivityTransaction')->willReturn(false);
+
+		$filesHooks->expects($this->once())
+			->method('addNotificationsForUser')
+			->with('user', 'created_self', $this->anything(), 1, '/home/new.txt', true, false, true, Files::TYPE_FILE_CHANGED);
+
+		self::invokePrivate($filesHooks, 'generateAddActivities', [['user'], ['user' => '/home'], 1, 'new.txt', ['user' => false], ['user' => true]]);
+	}
+
+	public function testGenerateAddActivitiesOtherUserGetsBySubject(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser', 'startActivityTransaction', 'commitActivityTransaction']);
+		$filesHooks->method('startActivityTransaction')->willReturn(false);
+
+		$filesHooks->expects($this->once())
+			->method('addNotificationsForUser')
+			->with('other', 'created_by', $this->anything(), 1, '/home/new.txt', true, false, true, Files::TYPE_FILE_CHANGED);
+
+		self::invokePrivate($filesHooks, 'generateAddActivities', [['other'], ['other' => '/home'], 1, 'new.txt', ['other' => false], ['other' => true]]);
+	}
+
+	public function testGenerateMoveActivitiesNoOp(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser']);
+		$filesHooks->expects($this->never())->method('addNotificationsForUser');
+
+		self::invokePrivate($filesHooks, 'generateMoveActivities', [[], [], [], 1, 'old.txt', 2, 'new.txt', [], []]);
+	}
+
+	public function testGenerateMoveActivitiesCurrentUserGetsSelfSubject(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser', 'startActivityTransaction', 'commitActivityTransaction']);
+		$filesHooks->method('startActivityTransaction')->willReturn(false);
+
+		$filesHooks->expects($this->once())
+			->method('addNotificationsForUser')
+			->with('user', 'moved_self', $this->anything(), 1, '/new/new.txt', true, false, true, Files::TYPE_FILE_CHANGED);
+
+		self::invokePrivate($filesHooks, 'generateMoveActivities', [['user'], ['user' => '/old'], ['user' => '/new'], 1, 'old.txt', 2, 'new.txt', ['user' => false], ['user' => true]]);
+	}
+
+	public function testGenerateMoveActivitiesOtherUserGetsBySubject(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser', 'startActivityTransaction', 'commitActivityTransaction']);
+		$filesHooks->method('startActivityTransaction')->willReturn(false);
+
+		$filesHooks->expects($this->once())
+			->method('addNotificationsForUser')
+			->with('other', 'moved_by', $this->anything(), 1, '/new/new.txt', true, false, true, Files::TYPE_FILE_CHANGED);
+
+		self::invokePrivate($filesHooks, 'generateMoveActivities', [['other'], ['other' => '/old'], ['other' => '/new'], 1, 'old.txt', 2, 'new.txt', ['other' => false], ['other' => true]]);
+	}
+
+	public function testGenerateMoveActivitiesUsesParentIdWhenNamesMatch(): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser', 'startActivityTransaction', 'commitActivityTransaction']);
+		$filesHooks->method('startActivityTransaction')->willReturn(false);
+
+		// When old and new filename are the same, the first path param uses parentId, not fileId
+		$filesHooks->expects($this->once())
+			->method('addNotificationsForUser')
+			->with('user', 'moved_self', [[2 => '/new/'], [1 => '/old/same.txt']], 1, '/new/same.txt', true, false, true, Files::TYPE_FILE_CHANGED);
+
+		self::invokePrivate($filesHooks, 'generateMoveActivities', [['user'], ['user' => '/old'], ['user' => '/new'], 1, 'same.txt', 2, 'same.txt', ['user' => false], ['user' => true]]);
+	}
+
+	private function getMovedNodeMock(string $path): Node&MockObject {
+		$node = $this->getNodeMock(42, $path);
+		$node->method('getParent')
+			->willReturn($this->getNodeMock(23, dirname($path), false));
+		return $node;
+	}
 }
