@@ -134,7 +134,7 @@ class NotificationGenerator implements INotifier {
 		}
 
 		try {
-			return $this->getDisplayNotificationForEvent($event, $event->getObjectId());
+			return $this->getDisplayNotificationForEvent($event, (int)$notification->getObjectId());
 		} catch (\InvalidArgumentException $e) {
 			$this->logger->error('Failed to format activity notification', ['exception' => $e]);
 			throw new AlreadyProcessedException();
