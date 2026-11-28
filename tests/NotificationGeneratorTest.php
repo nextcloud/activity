@@ -41,6 +41,41 @@ class NotificationGeneratorTest extends TestCase {
 		);
 	}
 
+	public function testPreparedNotificationKeepsActivityId(): void {
+		$notification = $this->createMock(INotification::class);
+		$notification->method('getObjectType')->willReturn('activity_notification');
+		$notification->method('getObjectId')->willReturn('42');
+		$notification->method('getUser')->willReturn('affected');
+
+		$event = $this->createMock(IEvent::class);
+		$event->method('getAffectedUser')->willReturn('affected');
+		$event->method('getObjectId')->willReturn(1234);
+		$event->method('getTimestamp')->willReturn(1700000000);
+		$event->method('getRichSubject')->willReturn('Subject');
+		$event->method('getParsedSubject')->willReturn('Subject');
+		$this->data->expects($this->once())->method('getById')->with(42)->willReturn($event);
+
+		$provider = $this->createMock(IProvider::class);
+		$provider->method('parse')->willReturnArgument(1);
+		$this->activityManager->method('getProviders')->willReturn([$provider]);
+
+		$display = $this->createMock(INotification::class);
+		// The activity ID, not the ID of the object the activity is about
+		$display->expects($this->once())->method('setObject')->with('activity_notification', '42');
+		$notificationManager = $this->createMock(NotificationManager::class);
+		$notificationManager->method('createNotification')->willReturn($display);
+
+		$generator = new NotificationGenerator(
+			$this->data,
+			$this->activityManager,
+			$notificationManager,
+			$this->createMock(UserSettings::class),
+			$this->createMock(IL10N::class),
+			$this->createMock(LoggerInterface::class),
+		);
+		$this->assertSame($display, $generator->prepare($notification, 'en'));
+	}
+
 	public function testCurrentUserIsResetWhenAProviderThrows(): void {
 		$notification = $this->createMock(INotification::class);
 		$notification->method('getObjectType')->willReturn('activity_notification');
