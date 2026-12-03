@@ -133,6 +133,16 @@ class NotificationGenerator implements INotifier {
 			$this->activityManager->setCurrentUserId(null);
 		}
 
+		// No provider formatted the event, e.g. because the user may no longer see it
+		if ($event->getParsedSubject() === '' && $event->getRichSubject() === '') {
+			$this->logger->debug('Dropping notification for activity {activityId} ({activityApp}/{subject}): no provider formatted it', [
+				'activityId' => $notification->getObjectId(),
+				'activityApp' => $event->getApp(),
+				'subject' => $event->getSubject(),
+			]);
+			throw new AlreadyProcessedException();
+		}
+
 		try {
 			return $this->getDisplayNotificationForEvent($event, $event->getObjectId());
 		} catch (\InvalidArgumentException $e) {
@@ -144,16 +154,11 @@ class NotificationGenerator implements INotifier {
 	private function getDisplayNotificationForEvent(IEvent $event, int $activityId): INotification {
 		$notification = $this->getNotificationForEvent($event, $activityId);
 
-		$notification->setRichSubject($event->getRichSubject(), $event->getRichSubjectParameters());
 		$notification->setParsedSubject($event->getParsedSubject());
 
 		$icon = $event->getIcon() ? $this->sanitizeUrl($event->getIcon()) : '';
 		if ($icon !== '') {
 			$notification->setIcon($icon);
-		}
-
-		if ($event->getRichMessage()) {
-			$notification->setRichMessage($event->getRichMessage(), $event->getRichMessageParameters());
 		}
 
 		if ($event->getParsedMessage()) {
