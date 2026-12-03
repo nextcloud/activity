@@ -21,7 +21,7 @@
       <code><![CDATA[$this->teamManager]]></code>
       <code><![CDATA[$this->teamManager]]></code>
       <code><![CDATA[Member]]></code>
-      <code><![CDATA[protected]]></code>
+      <code><![CDATA[private]]></code>
     </UndefinedClass>
   </file>
 </files>
