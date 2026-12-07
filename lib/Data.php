@@ -273,6 +273,11 @@ class Data {
 	/**
 	 * Query the activities a user may see under a given filter.
 	 *
+	 * Filters that would need an OR across different objects, like the focused
+	 * filter, run one query per part, because an OR prevents the database from
+	 * using its indexes. The parts are merged in the order of the stream and cut
+	 * to the limit.
+	 *
 	 * @param ?IFilter $activeFilter The applied filter, or null when unknown
 	 * @param int $since an activity id
 	 * @return \Generator<array> activity rows from DB
@@ -289,62 +294,43 @@ class Data {
 		string $sort,
 		int $since,
 	): \Generator {
-		if ($filter === 'focused') {
-			$hasMore = false;
-			foreach (['files','sharing','account'] as $subquery) {
-				$generator = $this->getActivityRows(
-					$userSettings,
-					$user,
-					$filter . '-' . $subquery,
-					$activeFilter,
-					$objectType,
-					$objectId,
-					$search,
-					$limit,
-					$sort,
-					$since,
-				);
-				yield from $generator;
-				$hasMore = $hasMore || $generator->getReturn();
-			}
-			return $hasMore;
-		}
-		$query = $this->connection->getQueryBuilder();
-		$query->select('*')
-			->from('activity', 'a');
-
-		$this->applyStreamConditions($query, $userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search);
-
-		if ($since) {
-			if ($sort === 'asc') {
-				$query->andWhere($query->expr()->gt('activity_id', $query->createNamedParameter($since)));
-			} else {
-				$query->andWhere($query->expr()->lt('activity_id', $query->createNamedParameter($since)));
-			}
-		}
-
-		/**
-		 * Order and specify the offset
-		 */
+		$streamFilters = $filter === 'focused' ? ['focused-files', 'focused-sharing', 'focused-account'] : [$filter];
 		$sqlSort = ($sort === 'asc') ? 'ASC' : 'DESC';
-		$query->orderBy('timestamp', $sqlSort)
-			->addOrderBy('activity_id', $sqlSort);
 
-		$query->setMaxResults($limit + 1);
+		$rows = [];
+		foreach ($streamFilters as $streamFilter) {
+			$query = $this->connection->getQueryBuilder();
+			$query->select('*')
+				->from('activity', 'a');
 
-		$result = $query->executeQuery();
-		$hasMore = false;
-		while ($row = $result->fetch()) {
-			if ($limit === 0) {
-				$hasMore = true;
-				break;
+			$this->applyStreamConditions($query, $userSettings, $user, $streamFilter, $activeFilter, $objectType, $objectId, $search);
+
+			if ($since) {
+				if ($sort === 'asc') {
+					$query->andWhere($query->expr()->gt('activity_id', $query->createNamedParameter($since)));
+				} else {
+					$query->andWhere($query->expr()->lt('activity_id', $query->createNamedParameter($since)));
+				}
 			}
-			yield $row;
-			$limit--;
-		}
-		$result->closeCursor();
 
-		return $hasMore;
+			$query->orderBy('timestamp', $sqlSort)
+				->addOrderBy('activity_id', $sqlSort)
+				->setMaxResults($limit + 1);
+
+			$result = $query->executeQuery();
+			while ($row = $result->fetch()) {
+				$rows[(int)$row['activity_id']] = $row;
+			}
+			$result->closeCursor();
+		}
+
+		uasort($rows, static function (array $a, array $b) use ($sqlSort): int {
+			$order = [(int)$a['timestamp'], (int)$a['activity_id']] <=> [(int)$b['timestamp'], (int)$b['activity_id']];
+			return $sqlSort === 'ASC' ? $order : -$order;
+		});
+
+		yield from array_slice($rows, 0, $limit, false);
+		return count($rows) > $limit;
 	}
 
 	/**

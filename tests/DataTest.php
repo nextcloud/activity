@@ -24,13 +24,17 @@
 
 namespace OCA\Activity\Tests;
 
+use OC\Files\Storage\Temporary;
 use OCA\Activity\AppInfo\Application;
 use OCA\Activity\Data;
+use OCA\Activity\GroupHelper;
 use OCA\Activity\UserSettings;
 use OCP\Activity\Exceptions\FilterNotFoundException;
 use OCP\Activity\IManager;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\IRootFolder;
+use OCP\Files\IUserFolder;
+use OCP\Files\Mount\IMountPoint;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IL10N;
@@ -54,6 +58,17 @@ class DataTest extends TestCase {
 	protected NullLogger $logger;
 	protected IConfig&MockObject $config;
 	protected IRootFolder&MockObject $rootFolder;
+
+	/** @var list<Temporary> */
+	private array $storages = [];
+
+	protected function tearDown(): void {
+		foreach ($this->storages as $storage) {
+			$storage->getCache()->clear();
+		}
+		$this->storages = [];
+		parent::tearDown();
+	}
 
 	protected function setUp(): void {
 		parent::setUp();
@@ -583,5 +598,113 @@ class DataTest extends TestCase {
 		$result = $query->executeQuery();
 		$row = $result->fetch();
 		return $row['count'];
+	}
+
+	/**
+	 * A storage with one file, so activities can be related to it via filecache.
+	 *
+	 * @return array{0: Temporary, 1: int} the storage and the file ID
+	 */
+	private function createStorageWithFile(): array {
+		$storage = new Temporary([]);
+		$storage->file_put_contents('file.txt', 'content');
+		$storage->getScanner()->scan('');
+		$this->storages[] = $storage;
+		return [$storage, $storage->getCache()->getId('file.txt')];
+	}
+
+	private function insertObjectActivity(string $affectedUser, string $author, string $objectType, int $objectId, string $app = 'test'): int {
+		$query = $this->dbConnection->getQueryBuilder();
+		$query->insert('activity')
+			->values([
+				'app' => $query->createNamedParameter($app),
+				'type' => $query->createNamedParameter('file_changed'),
+				'affecteduser' => $query->createNamedParameter($affectedUser),
+				'user' => $query->createNamedParameter($author),
+				'timestamp' => $query->createNamedParameter(123456789, IQueryBuilder::PARAM_INT),
+				'subject' => $query->createNamedParameter('subject'),
+				'subjectparams' => $query->createNamedParameter('[]'),
+				'message' => $query->createNamedParameter(''),
+				'messageparams' => $query->createNamedParameter('[]'),
+				'priority' => $query->createNamedParameter(30, IQueryBuilder::PARAM_INT),
+				'object_type' => $query->createNamedParameter($objectType),
+				'object_id' => $query->createNamedParameter($objectId, IQueryBuilder::PARAM_INT),
+			])
+			->executeStatement();
+		return $query->getLastInsertId();
+	}
+
+	/**
+	 * Page through the stream like the clients do and return the activity IDs of every page.
+	 *
+	 * @return list<list<int>>
+	 */
+	private function getPagedActivityIds(Data $data, string $user, string $filter, int $limit): array {
+		$pages = [];
+		$since = 0;
+		do {
+			$groupHelper = new class() extends GroupHelper {
+				/** @var array<int, true> */
+				private array $ids = [];
+				private int $last = 0;
+
+				public function __construct() {
+				}
+
+				public function addActivity(array $activity): void {
+					$this->ids[(int)$activity['activity_id']] = true;
+				}
+
+				public function sortEvents(): void {
+					krsort($this->ids);
+					$this->last = array_key_last($this->ids) ?? 0;
+				}
+
+				public function getLastId(): int {
+					return $this->last;
+				}
+
+				public function getActivities(): array {
+					return array_keys($this->ids);
+				}
+			};
+			$result = $data->get($groupHelper, $this->getHistogramUserSettings(), $user, $since, $limit, 'desc', $filter);
+			$pages[] = $result['data'];
+			$since = $result['headers']['X-Activity-Last-Given'];
+		} while ($result['has_more'] && count($pages) < 10);
+		return $pages;
+	}
+
+	private function deleteActivitiesForAffectedUser(string $user): void {
+		$query = $this->dbConnection->getQueryBuilder();
+		$query->delete('activity')
+			->where($query->expr()->eq('affecteduser', $query->createNamedParameter($user)));
+		$query->executeStatement();
+	}
+
+	public function testFocusedFilterPagesThroughAllSubqueries(): void {
+		$user = self::getUniqueID('focused');
+		[$home, $homeFile] = $this->createStorageWithFile();
+		$mountPoint = $this->createMock(IMountPoint::class);
+		$mountPoint->method('getNumericStorageId')->willReturn($home->getCache()->getNumericStorageId());
+		$userFolder = $this->createMock(IUserFolder::class);
+		$userFolder->method('getMountPoint')->willReturn($mountPoint);
+		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
+
+		// Older sharing activities and newer file activities end up in different subqueries
+		$ids = [];
+		for ($i = 0; $i < 3; $i++) {
+			$ids[] = $this->insertObjectActivity($user, 'alice', 'share', 1, 'files_sharing');
+		}
+		for ($i = 0; $i < 3; $i++) {
+			$ids[] = $this->insertObjectActivity($user, 'alice', 'files', $homeFile);
+		}
+		rsort($ids);
+
+		$pages = $this->getPagedActivityIds($this->getUnfilteredData(), $user, 'focused', 2);
+
+		$this->assertSame(array_chunk($ids, 2), $pages);
+
+		$this->deleteActivitiesForAffectedUser($user);
 	}
 }
