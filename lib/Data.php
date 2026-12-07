@@ -10,7 +10,10 @@ declare(strict_types=1);
 namespace OCA\Activity;
 
 use OCA\Activity\Filter\AllFilter;
+use OCP\Activity\ActivityResourceQuery;
+use OCP\Activity\Exceptions\ActivityResourceTypeNotFoundException;
 use OCP\Activity\Exceptions\FilterNotFoundException;
+use OCP\Activity\IActivityResourceType;
 use OCP\Activity\IEvent;
 use OCP\Activity\IExtension;
 use OCP\Activity\IFilter;
@@ -34,6 +37,9 @@ class Data {
 	 * chart into an unbounded fetch. Reaching it is reported rather than hidden.
 	 */
 	public const MAX_HISTOGRAM_ROWS = 100000;
+
+	/** Keeps IN lists within the limits of all supported databases */
+	private const RESOURCE_ID_CHUNK_SIZE = 1000;
 
 	private const ACTIVITY_COLUMNS = ['app', 'subject', 'subjectparams', 'message', 'messageparams', 'file', 'link', 'user', 'affecteduser', 'timestamp', 'priority', 'type', 'object_type', 'object_id'];
 	private const MAIL_COLUMNS = ['amq_appid', 'amq_subject', 'amq_subjectparams', 'amq_affecteduser', 'amq_timestamp', 'amq_type', 'amq_latest_send', 'object_type', 'object_id'];
@@ -231,9 +237,10 @@ class Data {
 	 *
 	 * @param bool $returnEvents return only the events
 	 * @param SearchCriteria|null $search Additional search term and date range restrictions
+	 * @param list<ActivityResourceQuery>|null $resourceQueries Only return activities related to these resources, null for no restriction
 	 *
 	 */
-	public function get(GroupHelper $groupHelper, UserSettings $userSettings, string $user, int $since, int $limit, string $sort, string $filter, string $objectType = '', int $objectId = 0, bool $returnEvents = false, ?SearchCriteria $search = null): array {
+	public function get(GroupHelper $groupHelper, UserSettings $userSettings, string $user, int $since, int $limit, string $sort, string $filter, string $objectType = '', int $objectId = 0, bool $returnEvents = false, ?SearchCriteria $search = null, ?array $resourceQueries = null): array {
 		// get current user
 		if ($user === '') {
 			throw new \OutOfBoundsException('Invalid user', 1);
@@ -248,7 +255,7 @@ class Data {
 			// Unknown filter => ignore and show all activities
 		}
 
-		$generator = $this->getActivityRows($userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search, $limit, $sort, $since);
+		$generator = $this->getActivityRows($userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search, $limit, $sort, $since, $resourceQueries);
 
 		foreach ($generator as $row) {
 			$groupHelper->addActivity($row);
@@ -274,12 +281,13 @@ class Data {
 	 * Query the activities a user may see under a given filter.
 	 *
 	 * Filters that would need an OR across different objects, like the focused
-	 * filter, run one query per part, because an OR prevents the database from
-	 * using its indexes. The parts are merged in the order of the stream and cut
-	 * to the limit.
+	 * filter or several resource types, run one query per part, because an OR
+	 * prevents the database from using its indexes. The parts are merged in the
+	 * order of the stream and cut to the limit.
 	 *
 	 * @param ?IFilter $activeFilter The applied filter, or null when unknown
 	 * @param int $since an activity id
+	 * @param list<ActivityResourceQuery>|null $resourceQueries
 	 * @return \Generator<array> activity rows from DB
 	 */
 	private function getActivityRows(
@@ -293,34 +301,41 @@ class Data {
 		int $limit,
 		string $sort,
 		int $since,
+		?array $resourceQueries,
 	): \Generator {
+		$resources = $resourceQueries === null ? [null] : $this->resolveResourceQueries($resourceQueries);
 		$sqlSort = ($sort === 'asc') ? 'ASC' : 'DESC';
 
 		$rows = [];
 		foreach ($this->getStreamFilterParts($filter) as $streamFilter) {
-			$query = $this->connection->getQueryBuilder();
-			$query->select('*')
-				->from('activity', 'a');
+			foreach ($resources as $resource) {
+				$query = $this->connection->getQueryBuilder();
+				$query->select('*')
+					->from('activity', 'a');
 
-			$this->applyStreamConditions($query, $userSettings, $user, $streamFilter, $activeFilter, $objectType, $objectId, $search);
-
-			if ($since) {
-				if ($sort === 'asc') {
-					$query->andWhere($query->expr()->gt('activity_id', $query->createNamedParameter($since)));
-				} else {
-					$query->andWhere($query->expr()->lt('activity_id', $query->createNamedParameter($since)));
+				$this->applyStreamConditions($query, $userSettings, $user, $streamFilter, $activeFilter, $objectType, $objectId, $search);
+				if ($resource !== null) {
+					$this->applyResourceCondition($query, ...$resource);
 				}
-			}
 
-			$query->orderBy('timestamp', $sqlSort)
-				->addOrderBy('activity_id', $sqlSort)
-				->setMaxResults($limit + 1);
+				if ($since) {
+					if ($sort === 'asc') {
+						$query->andWhere($query->expr()->gt('activity_id', $query->createNamedParameter($since)));
+					} else {
+						$query->andWhere($query->expr()->lt('activity_id', $query->createNamedParameter($since)));
+					}
+				}
 
-			$result = $query->executeQuery();
-			while ($row = $result->fetch()) {
-				$rows[(int)$row['activity_id']] = $row;
+				$query->orderBy('timestamp', $sqlSort)
+					->addOrderBy('activity_id', $sqlSort)
+					->setMaxResults($limit + 1);
+
+				$result = $query->executeQuery();
+				while ($row = $result->fetch()) {
+					$rows[(int)$row['activity_id']] = $row;
+				}
+				$result->closeCursor();
 			}
-			$result->closeCursor();
 		}
 
 		uasort($rows, static function (array $a, array $b) use ($sqlSort): int {
@@ -428,6 +443,65 @@ class Data {
 		}
 
 		$this->applySearchCriteria($query, $search ?? SearchCriteria::empty());
+	}
+
+	/**
+	 * Resolve the resource queries into the resource types and ID chunks to query.
+	 *
+	 * Resources of unknown types are left out, so they match nothing.
+	 *
+	 * @param list<ActivityResourceQuery> $resourceQueries
+	 * @return list<array{IActivityResourceType, non-empty-list<int|non-empty-string>}>
+	 */
+	private function resolveResourceQueries(array $resourceQueries): array {
+		$resources = [];
+		foreach ($resourceQueries as $resourceQuery) {
+			try {
+				$type = $this->activityManager->getActivityResourceType($resourceQuery->getResourceTypeId());
+			} catch (ActivityResourceTypeNotFoundException) {
+				continue;
+			}
+
+			foreach (array_chunk($resourceQuery->getResourceIds(), self::RESOURCE_ID_CHUNK_SIZE) as $resourceIds) {
+				$resources[] = [$type, $resourceIds];
+			}
+		}
+		return $resources;
+	}
+
+	/**
+	 * Restrict a query on the activity table aliased as `a` to activities related to the resources.
+	 *
+	 * @param non-empty-list<int|non-empty-string> $resourceIds
+	 */
+	private function applyResourceCondition(IQueryBuilder $query, IActivityResourceType $type, array $resourceIds): void {
+		$query->andWhere(
+			$query->expr()->eq('a.object_type', $query->createNamedParameter($type->getObjectType())),
+			$this->createResourceIdCondition($query, $type, $resourceIds),
+		);
+	}
+
+	/**
+	 * @param non-empty-list<int|non-empty-string> $resourceIds
+	 */
+	private function createResourceIdCondition(IQueryBuilder $query, IActivityResourceType $type, array $resourceIds): string {
+		$onlyIntegers = array_filter($resourceIds, is_int(...)) === $resourceIds;
+		$parameter = $onlyIntegers
+			? $query->createNamedParameter($resourceIds, IQueryBuilder::PARAM_INT_ARRAY)
+			: $query->createNamedParameter(array_map(strval(...), $resourceIds), IQueryBuilder::PARAM_STR_ARRAY);
+
+		$joinTable = $type->getJoinTable();
+		$joinColumn = $type->getJoinColumn();
+		if ($joinTable === null || $joinColumn === null) {
+			return $query->expr()->in('a.' . $type->getFilterColumn(), $parameter);
+		}
+
+		// A subquery instead of a join keeps one row per activity and combines with other conditions
+		$resources = $this->connection->getQueryBuilder();
+		$resources->select('r.' . $joinColumn)
+			->from($joinTable, 'r')
+			->where($resources->expr()->in('r.' . $type->getFilterColumn(), $parameter));
+		return $query->expr()->in('a.object_id', $query->createFunction($resources->getSQL()));
 	}
 
 	/**

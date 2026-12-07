@@ -29,7 +29,10 @@ use OCA\Activity\AppInfo\Application;
 use OCA\Activity\Data;
 use OCA\Activity\GroupHelper;
 use OCA\Activity\UserSettings;
+use OCP\Activity\ActivityResourceQuery;
+use OCP\Activity\Exceptions\ActivityResourceTypeNotFoundException;
 use OCP\Activity\Exceptions\FilterNotFoundException;
+use OCP\Activity\IActivityResourceType;
 use OCP\Activity\IManager;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\IRootFolder;
@@ -58,7 +61,6 @@ class DataTest extends TestCase {
 	protected NullLogger $logger;
 	protected IConfig&MockObject $config;
 	protected IRootFolder&MockObject $rootFolder;
-
 	/** @var list<Temporary> */
 	private array $storages = [];
 
@@ -590,16 +592,6 @@ class DataTest extends TestCase {
 		);
 	}
 
-	private function countActivitiesForAffectedUser(string $user): int {
-		$query = $this->dbConnection->getQueryBuilder();
-		$query->select($query->func()->count('activity_id', 'count'))
-			->from('activity')
-			->where($query->expr()->eq('affecteduser', $query->createNamedParameter($user)));
-		$result = $query->executeQuery();
-		$row = $result->fetch();
-		return $row['count'];
-	}
-
 	/**
 	 * A storage with one file, so activities can be related to it via filecache.
 	 *
@@ -632,6 +624,122 @@ class DataTest extends TestCase {
 			])
 			->executeStatement();
 		return $query->getLastInsertId();
+	}
+
+	/**
+	 * Get the activities of a user restricted to the given resources, as
+	 * `object_type:object_id:author` sorted for stable comparison.
+	 *
+	 * @param list<ActivityResourceQuery> $resourceQueries
+	 * @return list<string>
+	 */
+	private function getResourceActivities(string $user, array $resourceQueries): array {
+		$rows = [];
+		$groupHelper = $this->createMock(GroupHelper::class);
+		$groupHelper->method('addActivity')
+			->willReturnCallback(static function (array $row) use (&$rows): void {
+				$rows[] = $row['object_type'] . ':' . $row['object_id'] . ':' . $row['user'];
+			});
+		$groupHelper->method('getActivities')->willReturn([]);
+
+		$this->getResourceData()->get($groupHelper, $this->getHistogramUserSettings(), $user, 0, 200, 'desc', 'all', resourceQueries: $resourceQueries);
+		sort($rows);
+		return $rows;
+	}
+
+	/**
+	 * A Data that knows a `files_storage` resource type with the same mapping
+	 * as the files app, and a `test_author` type filtering on the author.
+	 */
+	private function getResourceData(): Data {
+		$byStorage = $this->createMock(IActivityResourceType::class);
+		$byStorage->method('getObjectType')->willReturn('files');
+		$byStorage->method('getJoinTable')->willReturn('filecache');
+		$byStorage->method('getJoinColumn')->willReturn('fileid');
+		$byStorage->method('getFilterColumn')->willReturn('storage');
+
+		$byAuthor = $this->createMock(IActivityResourceType::class);
+		$byAuthor->method('getObjectType')->willReturn('files');
+		$byAuthor->method('getJoinTable')->willReturn(null);
+		$byAuthor->method('getJoinColumn')->willReturn(null);
+		$byAuthor->method('getFilterColumn')->willReturn('user');
+
+		$activityManager = $this->createMock(IManager::class);
+		$activityManager->method('getFilterById')
+			->willThrowException(new FilterNotFoundException('all'));
+		$activityManager->method('getActivityResourceType')
+			->willReturnCallback(static fn (string $id): IActivityResourceType => match ($id) {
+				'files_storage' => $byStorage,
+				'test_author' => $byAuthor,
+				default => throw new ActivityResourceTypeNotFoundException($id),
+			});
+		return new Data($activityManager, $this->dbConnection, $this->logger, $this->config, $this->rootFolder);
+	}
+
+	public function testGetRestrictsToResources(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('resources');
+		[$storage1, $file1] = $this->createStorageWithFile();
+		[, $file2] = $this->createStorageWithFile();
+		$this->insertObjectActivity($user, 'alice', 'files', $file1);
+		$this->insertObjectActivity($user, 'bob', 'files', $file2);
+		// Same object ID but another object type must not match the storage
+		$this->insertObjectActivity($user, 'carol', 'deck_board', $file1);
+		// Activities of other users are never returned
+		$this->insertObjectActivity(self::getUniqueID('other'), 'alice', 'files', $file1);
+		$storageId = $storage1->getCache()->getNumericStorageId();
+
+		$this->assertSame(["files:$file1:alice"], $this->getResourceActivities($user, [new ActivityResourceQuery('files_storage', [$storageId])]));
+		$this->assertSame(["files:$file2:bob"], $this->getResourceActivities($user, [new ActivityResourceQuery('test_author', ['bob'])]));
+		$this->assertSame(
+			["files:$file1:alice", "files:$file2:bob"],
+			$this->getResourceActivities($user, [
+				new ActivityResourceQuery('files_storage', [$storageId]),
+				new ActivityResourceQuery('test_author', ['bob']),
+			]),
+		);
+
+		$this->deleteTestActivities();
+	}
+
+	public function testGetResourcesMatchingNothing(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('resources');
+		[, $file] = $this->createStorageWithFile();
+		$this->insertObjectActivity($user, 'alice', 'files', $file);
+
+		$this->assertSame([], $this->getResourceActivities($user, []));
+		$this->assertSame([], $this->getResourceActivities($user, [new ActivityResourceQuery('unknown_type', [$file])]));
+		$this->assertSame(["files:$file:alice"], $this->getResourceActivities($user, [
+			new ActivityResourceQuery('unknown_type', [$file]),
+			new ActivityResourceQuery('test_author', ['alice']),
+		]));
+
+		$this->deleteTestActivities();
+	}
+
+	public function testGetResourcesWithManyIds(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('resources');
+		[$storage, $file] = $this->createStorageWithFile();
+		$this->insertObjectActivity($user, 'alice', 'files', $file);
+		// More IDs than fit in a single IN list, with the matching one in the last chunk
+		$storageIds = range(PHP_INT_MAX - 2500, PHP_INT_MAX - 1);
+		$storageIds[] = $storage->getCache()->getNumericStorageId();
+
+		$this->assertSame(["files:$file:alice"], $this->getResourceActivities($user, [new ActivityResourceQuery('files_storage', $storageIds)]));
+
+		$this->deleteTestActivities();
+	}
+
+	private function countActivitiesForAffectedUser(string $user): int {
+		$query = $this->dbConnection->getQueryBuilder();
+		$query->select($query->func()->count('activity_id', 'count'))
+			->from('activity')
+			->where($query->expr()->eq('affecteduser', $query->createNamedParameter($user)));
+		$result = $query->executeQuery();
+		$row = $result->fetch();
+		return $row['count'];
 	}
 
 	/**
