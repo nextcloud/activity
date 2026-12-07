@@ -707,4 +707,26 @@ class DataTest extends TestCase {
 
 		$this->deleteActivitiesForAffectedUser($user);
 	}
+
+	public function testFocusedFilterHistogramCountsOnlyFocusedActivities(): void {
+		$user = self::getUniqueID('focused');
+		[$home, $homeFile] = $this->createStorageWithFile();
+		[, $otherFile] = $this->createStorageWithFile();
+		$mountPoint = $this->createMock(IMountPoint::class);
+		$mountPoint->method('getNumericStorageId')->willReturn($home->getCache()->getNumericStorageId());
+		$userFolder = $this->createMock(IUserFolder::class);
+		$userFolder->method('getMountPoint')->willReturn($mountPoint);
+		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
+
+		$this->insertObjectActivity($user, 'alice', 'files', $homeFile);
+		$this->insertObjectActivity($user, 'alice', 'share', 1, 'files_sharing');
+		$this->insertObjectActivity($user, 'alice', 'files', $otherFile);
+		$this->insertObjectActivity($user, $user, 'files', $homeFile);
+
+		$result = $this->getUnfilteredData()->getDailyCounts($this->getHistogramUserSettings(), $user, 'focused', 0, 200000000, new \DateTimeZone('UTC'));
+
+		$this->assertSame(['1973-11-29' => 2], $result['counts']);
+
+		$this->deleteActivitiesForAffectedUser($user);
+	}
 }

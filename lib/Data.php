@@ -294,11 +294,10 @@ class Data {
 		string $sort,
 		int $since,
 	): \Generator {
-		$streamFilters = $filter === 'focused' ? ['focused-files', 'focused-sharing', 'focused-account'] : [$filter];
 		$sqlSort = ($sort === 'asc') ? 'ASC' : 'DESC';
 
 		$rows = [];
-		foreach ($streamFilters as $streamFilter) {
+		foreach ($this->getStreamFilterParts($filter) as $streamFilter) {
 			$query = $this->connection->getQueryBuilder();
 			$query->select('*')
 				->from('activity', 'a');
@@ -331,6 +330,15 @@ class Data {
 
 		yield from array_slice($rows, 0, $limit, false);
 		return count($rows) > $limit;
+	}
+
+	/**
+	 * The filters to query separately for a stream filter, see {@see self::getActivityRows()}.
+	 *
+	 * @return non-empty-list<string>
+	 */
+	private function getStreamFilterParts(string $filter): array {
+		return $filter === 'focused' ? ['focused-files', 'focused-sharing', 'focused-account'] : [$filter];
 	}
 
 	/**
@@ -436,7 +444,7 @@ class Data {
 	 * integer division or a modulo, and neither is expressible through
 	 * IQueryBuilder — a raw expression would have to be written differently for
 	 * MySQL, PostgreSQL, Oracle and SQLite, which this app supports all four of.
-	 * The query itself stays cheap: it selects one column, restricted to a single
+	 * The query itself stays cheap: it selects two columns, restricted to a single
 	 * `affecteduser` and a timestamp range, which is exactly the
 	 * `activity_user_time` index.
 	 *
@@ -471,35 +479,42 @@ class Data {
 			// Unknown filter => count everything, as the stream would show it
 		}
 
-		$query = $this->connection->getQueryBuilder();
-		$query->select('timestamp')
-			->from('activity');
+		$timestamps = [];
+		foreach ($this->getStreamFilterParts($filter) as $streamFilter) {
+			$query = $this->connection->getQueryBuilder();
+			$query->select('activity_id', 'timestamp')
+				->from('activity', 'a');
 
-		$this->applyStreamConditions($query, $userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search);
+			$this->applyStreamConditions($query, $userSettings, $user, $streamFilter, $activeFilter, $objectType, $objectId, $search);
 
-		$query->andWhere($query->expr()->gte('timestamp', $query->createNamedParameter($from, IQueryBuilder::PARAM_INT)));
-		$query->andWhere($query->expr()->lte('timestamp', $query->createNamedParameter($to, IQueryBuilder::PARAM_INT)));
+			$query->andWhere($query->expr()->gte('timestamp', $query->createNamedParameter($from, IQueryBuilder::PARAM_INT)));
+			$query->andWhere($query->expr()->lte('timestamp', $query->createNamedParameter($to, IQueryBuilder::PARAM_INT)));
 
-		// Newest first, so that hitting the guard below costs the oldest days
-		// rather than the recent ones a reader is actually looking at
-		$query->orderBy('timestamp', 'DESC');
-		$query->setMaxResults(self::MAX_HISTOGRAM_ROWS + 1);
+			// Newest first, so that hitting the guard below costs the oldest days
+			// rather than the recent ones a reader is actually looking at
+			$query->orderBy('timestamp', 'DESC');
+			$query->setMaxResults(self::MAX_HISTOGRAM_ROWS + 1);
 
-		$result = $query->executeQuery();
+			$result = $query->executeQuery();
+			while ($row = $result->fetch()) {
+				$timestamps[(int)$row['activity_id']] = (int)$row['timestamp'];
+			}
+			$result->closeCursor();
+		}
+		arsort($timestamps);
+
 		$counts = [];
 		$rows = 0;
 		$oldestCounted = null;
-		while ($row = $result->fetch()) {
+		foreach ($timestamps as $timestamp) {
 			$rows++;
 			if ($rows > self::MAX_HISTOGRAM_ROWS) {
 				break;
 			}
-			$timestamp = (int)$row['timestamp'];
 			$day = (new \DateTimeImmutable('@' . $timestamp))->setTimezone($timezone)->format('Y-m-d');
 			$counts[$day] = ($counts[$day] ?? 0) + 1;
 			$oldestCounted = $day;
 		}
-		$result->closeCursor();
 
 		$partialBefore = null;
 		if ($rows > self::MAX_HISTOGRAM_ROWS && $oldestCounted !== null) {
