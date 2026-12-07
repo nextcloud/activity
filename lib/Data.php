@@ -393,20 +393,11 @@ class Data {
 			$query->andWhere($query->expr()->eq('object_type', $query->createNamedParameter($objectType)));
 			$query->andWhere($query->expr()->eq('object_id', $query->createNamedParameter($objectId)));
 		} elseif ($filter === 'focused-files') {
-			// Get home storage id
 			$storageId = $this->rootFolder->getUserFolder($user)->getMountPoint()->getNumericStorageId();
-			// Only activity related to files owned by the user
-			$query->leftJoin('a', 'filecache', 'f',
-				$query->expr()->andX(
-					$query->expr()->eq('a.object_type', $query->createNamedParameter('files')),
-					$query->expr()->eq('a.object_id', 'f.fileid'),
-				));
 			// Filter out our own activity
 			$query->andWhere($query->expr()->neq('user', $query->createNamedParameter($user)));
 			// Affected object is one of our files
-			$query->andWhere(
-				$query->expr()->eq('f.storage', $query->createNamedParameter($storageId, IQueryBuilder::PARAM_INT)),
-			);
+			$this->applyResourceCondition($query, $this->activityManager->getActivityResourceType('files_storage'), [(int)$storageId]);
 		} elseif ($filter === 'focused-sharing') {
 			// Filter out our own activity
 			$query->andWhere($query->expr()->neq('user', $query->createNamedParameter($user)));

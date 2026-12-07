@@ -808,8 +808,12 @@ class DataTest extends TestCase {
 			$ids[] = $this->insertObjectActivity($user, 'alice', 'files', $homeFile);
 		}
 		rsort($ids);
+		// Neither files on other storages nor own activities are focused
+		[, $otherFile] = $this->createStorageWithFile();
+		$this->insertObjectActivity($user, 'alice', 'files', $otherFile);
+		$this->insertObjectActivity($user, $user, 'files', $homeFile);
 
-		$pages = $this->getPagedActivityIds($this->getUnfilteredData(), $user, 'focused', 2);
+		$pages = $this->getPagedActivityIds($this->getResourceData(), $user, 'focused', 2);
 
 		$this->assertSame(array_chunk($ids, 2), $pages);
 
@@ -831,7 +835,7 @@ class DataTest extends TestCase {
 		$this->insertObjectActivity($user, 'alice', 'files', $otherFile);
 		$this->insertObjectActivity($user, $user, 'files', $homeFile);
 
-		$result = $this->getUnfilteredData()->getDailyCounts($this->getHistogramUserSettings(), $user, 'focused', 0, 200000000, new \DateTimeZone('UTC'));
+		$result = $this->getResourceData()->getDailyCounts($this->getHistogramUserSettings(), $user, 'focused', 0, 200000000, new \DateTimeZone('UTC'));
 
 		$this->assertSame(['1973-11-29' => 2], $result['counts']);
 
