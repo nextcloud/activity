@@ -75,4 +75,83 @@ class UserSettingsTest extends TestCase {
 		}
 		$this->assertEquals($expected, self::invokePrivate($this->userSettings, 'getDefaultSetting', [$method, $type]));
 	}
+
+	private function mockConfigValues(array $appValues, array $userValues): void {
+		$this->appConfig->method('getValueString')
+			->willReturnCallback(static function (string $app, string $key, string $default = '') use ($appValues): string {
+				return $appValues[$key] ?? $default;
+			});
+		$this->userConfig->method('getValuesByUsers')
+			->willReturnCallback(static function (string $app, string $key, $typedAs = null, ?array $userIds = null) use ($userValues): array {
+				$values = $userValues[$key] ?? [];
+				if ($userIds === null) {
+					return $values;
+				}
+				return array_intersect_key($values, array_flip($userIds));
+			});
+	}
+
+	private function mockActivityType(bool $defaultEnabledMail): void {
+		$setting = $this->createMock(ActivitySettings::class);
+		$setting->method('isDefaultEnabledMail')->willReturn($defaultEnabledMail);
+		$this->activityManager->method('getSettingById')
+			->with('type1')
+			->willReturn($setting);
+	}
+
+	public static function filterUsersByAdminDefaultData(): array {
+		return [
+			'admin enables a type disabled by default' => [true, false, ['user1' => 86400, 'user2' => 86400]],
+			'admin disables a type enabled by default' => [false, true, []],
+		];
+	}
+
+	#[DataProvider('filterUsersByAdminDefaultData')]
+	public function testFilterUsersBySettingUsesAdminDefaults(bool $adminEnabled, bool $defaultEnabled, array $expected): void {
+		$this->mockActivityType($defaultEnabled);
+		$this->mockConfigValues([
+			'notify_email_type1' => (string)(int)$adminEnabled,
+			'notify_setting_batchtime' => '86400',
+		], []);
+
+		$this->assertSame($expected, $this->userSettings->filterUsersBySetting(['user1', 'user2'], 'email', 'type1'));
+	}
+
+	public function testFilterUsersBySettingFallsBackToAdminBatchTime(): void {
+		$this->mockActivityType(false);
+		$this->mockConfigValues([
+			'notify_setting_batchtime' => '86400',
+		], [
+			'notify_email_type1' => [
+				'user1' => '1',
+				'user2' => '1',
+				'user3' => '0',
+			],
+			'notify_setting_batchtime' => [
+				'user2' => 0,
+			],
+		]);
+
+		$this->assertSame([
+			'user1' => 86400,
+			'user2' => 0,
+		], $this->userSettings->filterUsersBySetting(['user1', 'user2', 'user3'], 'email', 'type1'));
+	}
+
+	public function testFilterUsersBySettingUsesStoredBatchTimeForDefaultEnabledUsers(): void {
+		$this->mockActivityType(false);
+		$this->mockConfigValues([
+			'notify_email_type1' => '1',
+			'notify_setting_batchtime' => '86400',
+		], [
+			'notify_setting_batchtime' => [
+				'user1' => 0,
+			],
+		]);
+
+		$this->assertSame([
+			'user1' => 0,
+			'user2' => 86400,
+		], $this->userSettings->filterUsersBySetting(['user1', 'user2'], 'email', 'type1'));
+	}
 }
