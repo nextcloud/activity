@@ -13,6 +13,7 @@
 /docs
 /eslint.config.js
 /l10n/.gitkeep
+/l10n/no-php
 /Makefile
 /node_modules
 /playwright
