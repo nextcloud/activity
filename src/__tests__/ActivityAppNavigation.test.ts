@@ -20,7 +20,7 @@ interface INavigationEntry {
 const state = vi.hoisted(() => ({ entries: [] as unknown[], activeId: '' }))
 
 vi.mock('@nextcloud/axios', () => ({ default: { post: vi.fn() } }))
-vi.mock('@nextcloud/dialogs', () => ({ showError: vi.fn(), showSuccess: vi.fn() }))
+vi.mock('@nextcloud/dialogs/toast', () => ({ showError: vi.fn(), showSuccess: vi.fn() }))
 
 // 'settings' is destructured by the component, so it must return an object.
 vi.mock('@nextcloud/initial-state', () => ({

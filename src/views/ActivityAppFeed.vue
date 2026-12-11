@@ -78,7 +78,7 @@
 import type { IRawActivity } from '../models/types.ts'
 
 import ncAxios from '@nextcloud/axios'
-import { showError } from '@nextcloud/dialogs'
+import { showError } from '@nextcloud/dialogs/toast'
 import { loadState } from '@nextcloud/initial-state'
 import { translate as t } from '@nextcloud/l10n'
 import moment from '@nextcloud/moment'

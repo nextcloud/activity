@@ -22,7 +22,7 @@ vi.mock('@nextcloud/axios', () => ({
 	default: { get: vi.fn() },
 }))
 
-vi.mock('@nextcloud/dialogs', () => ({ showError: vi.fn() }))
+vi.mock('@nextcloud/dialogs/toast', () => ({ showError: vi.fn() }))
 
 vi.mock('@nextcloud/initial-state', () => ({
 	loadState: vi.fn(() => [
@@ -64,7 +64,7 @@ vi.mock(import('@vueuse/core'), async (importOriginal) => {
 
 // Imported after mocks are registered
 import ncAxios from '@nextcloud/axios'
-import { showError } from '@nextcloud/dialogs'
+import { showError } from '@nextcloud/dialogs/toast'
 
 // --- Constants ---
 
