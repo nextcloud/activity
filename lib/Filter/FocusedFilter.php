@@ -27,6 +27,7 @@ class FocusedFilter implements IFilter {
 
 	#[\Override]
 	public function getName(): string {
+		// TRANSLATORS Name of an activity filter, next to "All activities", "By you" and "By others". It lists what other people did that concerns you: changes to your own files, shares and your account. Use a short label meaning "relevant to you", not "concentrated"
 		return $this->l->t('Focused');
 	}
 
