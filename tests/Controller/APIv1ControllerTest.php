@@ -49,8 +49,10 @@ use OCP\IUserSession;
 use OCP\RichObjectStrings\IRichTextFormatter;
 use OCP\RichObjectStrings\IValidator;
 use OCP\Server;
+use OCP\Teams\ITeamManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -121,6 +123,7 @@ class APIv1ControllerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(IConfig::class),
 			$this->createMock(IRootFolder::class),
+			$this->createMock(ITeamManager::class),
 		);
 
 		$this->deleteUser($data, 'activity-api-user1');
@@ -221,6 +224,7 @@ class APIv1ControllerTest extends TestCase {
 			Server::get(IRichTextFormatter::class),
 			$this->createMock(IL10N::class),
 			$this->createMock(ITimeFactory::class),
+			$this->createMock(ContainerInterface::class),
 		);
 		$activityManager->registerProvider(Provider::class);
 		$activityManager->registerSetting(Setting1::class);
@@ -238,6 +242,7 @@ class APIv1ControllerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(IConfig::class),
 			$this->createMock(IRootFolder::class),
+			$this->createMock(ITeamManager::class),
 		);
 
 		$controller = new APIv1Controller(

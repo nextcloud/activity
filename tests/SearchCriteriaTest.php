@@ -147,6 +147,44 @@ class SearchCriteriaTest extends TestCase {
 		$this->assertFalse($criteria->hasDateRange());
 	}
 
+	public static function dataResource(): array {
+		return [
+			'absent' => ['', '', null, null],
+			'type only' => ['owner', '', 'owner', null],
+			'type and id are trimmed' => ['  owner  ', '  team-1  ', 'owner', 'team-1'],
+			'maximum lengths' => [
+				str_repeat('t', SearchCriteria::MAX_RESOURCE_TYPE_LENGTH), str_repeat('i', SearchCriteria::MAX_RESOURCE_ID_LENGTH),
+				str_repeat('t', SearchCriteria::MAX_RESOURCE_TYPE_LENGTH), str_repeat('i', SearchCriteria::MAX_RESOURCE_ID_LENGTH),
+			],
+		];
+	}
+
+	#[DataProvider('dataResource')]
+	public function testResource(string $type, string $id, ?string $expectedType, ?string $expectedId): void {
+		$criteria = SearchCriteria::create('', 0, 0, '', $type, $id);
+
+		$this->assertSame($expectedType, $criteria->resourceType);
+		$this->assertSame($expectedId, $criteria->resourceId);
+		$this->assertSame($expectedType !== null, $criteria->hasResource());
+		$this->assertSame($expectedType === null, $criteria->isEmpty());
+	}
+
+	public static function dataInvalidResource(): array {
+		return [
+			'id without type' => ['', 'team-1'],
+			'id with blank type' => ['   ', 'team-1'],
+			'type too long' => [str_repeat('t', SearchCriteria::MAX_RESOURCE_TYPE_LENGTH + 1), ''],
+			'id too long' => ['owner', str_repeat('i', SearchCriteria::MAX_RESOURCE_ID_LENGTH + 1)],
+		];
+	}
+
+	#[DataProvider('dataInvalidResource')]
+	public function testInvalidResource(string $type, string $id): void {
+		$this->expectException(InvalidSearchCriteriaException::class);
+
+		SearchCriteria::create('', 0, 0, '', $type, $id);
+	}
+
 	public static function dataToParameters(): array {
 		return [
 			'nothing set' => ['', 0, 0, '', []],
@@ -154,12 +192,14 @@ class SearchCriteriaTest extends TestCase {
 			'lower bound only' => ['', 1000, 0, '', ['from' => 1000]],
 			'upper bound only' => ['', 0, 2000, '', ['to' => 2000]],
 			'actor only' => ['', 0, 0, 'alice', ['actor' => 'alice']],
-			'everything' => ['report', 1000, 2000, 'alice', ['search' => 'report', 'from' => 1000, 'to' => 2000, 'actor' => 'alice']],
+			'resource type only' => ['', 0, 0, '', ['resource_type' => 'owner'], 'owner'],
+			'resource' => ['', 0, 0, '', ['resource_type' => 'owner', 'resource_id' => 'team-1'], 'owner', 'team-1'],
+			'everything' => ['report', 1000, 2000, 'alice', ['search' => 'report', 'from' => 1000, 'to' => 2000, 'actor' => 'alice', 'resource_type' => 'owner', 'resource_id' => 'team-1'], 'owner', 'team-1'],
 		];
 	}
 
 	#[DataProvider('dataToParameters')]
-	public function testToParameters(string $term, int $from, int $to, string $actor, array $expected): void {
-		$this->assertSame($expected, SearchCriteria::create($term, $from, $to, $actor)->toParameters());
+	public function testToParameters(string $term, int $from, int $to, string $actor, array $expected, string $resourceType = '', string $resourceId = ''): void {
+		$this->assertSame($expected, SearchCriteria::create($term, $from, $to, $actor, $resourceType, $resourceId)->toParameters());
 	}
 }
