@@ -36,6 +36,7 @@ use OCP\Files\IRootFolder;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Server;
+use OCP\Teams\ITeamManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\LoggerInterface;
@@ -64,6 +65,7 @@ class DataDeleteActivitiesTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(IConfig::class),
 			$this->createMock(IRootFolder::class),
+			$this->createMock(ITeamManager::class),
 		);
 	}
 
@@ -157,6 +159,7 @@ class DataDeleteActivitiesTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$config,
 			$this->createMock(IRootFolder::class),
+			$this->createMock(ITeamManager::class),
 		);
 
 		$time = $this->createMock(ITimeFactory::class);
