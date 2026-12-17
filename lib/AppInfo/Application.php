@@ -55,6 +55,7 @@ use OCP\RichObjectStrings\IValidator;
 use OCP\Share\Events\BeforeShareDeletedEvent;
 use OCP\Share\Events\ShareCreatedEvent;
 use OCP\Share\Events\ShareDeletedFromSelfEvent;
+use OCP\Teams\ITeamManager;
 use OCP\User\Events\PostLoginEvent;
 use OCP\User\Events\UserDeletedEvent;
 use Psr\Container\ContainerInterface;
@@ -114,6 +115,7 @@ class Application extends App implements IBootstrap {
 			$c->get(LoggerInterface::class),
 			$c->get(IConfig::class),
 			$c->get(IRootFolder::class),
+			$c->get(ITeamManager::class),
 		));
 
 		$context->registerService(MailQueueHandler::class, fn (ContainerInterface $c): \OCA\Activity\MailQueueHandler => new MailQueueHandler(
