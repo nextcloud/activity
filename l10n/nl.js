@@ -80,7 +80,7 @@ OC.L10N.register(
     "Home" : "Thuis",
     "Could not load activities" : "Kon activiteiten niet laden",
     "Loading activities" : "Activiteiten laden",
-    "This stream will show events like additions, changes & shares" : "Deze stream toont gebeurtenissen zoals toevoegingen, wijzigingen en delingen",
+    "This stream will show events like additions, changes & shares" : "Deze stream geeft gebeurtenissen weer zoals toevoegingen, wijzigingen en delingen",
     "No matching activities" : "Geen overeenkomende activiteiten",
     "No activity matches the current filters" : "Er zijn geen resultaten die aan de huidige filters voldoen",
     "No activity yet" : "Nog geen activiteiten",
