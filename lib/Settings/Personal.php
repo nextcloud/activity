@@ -17,6 +17,7 @@ use OCP\AppFramework\Services\IInitialState;
 use OCP\IConfig;
 use OCP\IL10N;
 use OCP\IUser;
+use OCP\IUserSession;
 use OCP\Settings\ISettings;
 
 class Personal implements ISettings {
@@ -30,9 +31,10 @@ class Personal implements ISettings {
 		private readonly IL10N $l10n,
 		CurrentUser $currentUser,
 		private readonly IInitialState $initialState,
+		private readonly IUserSession $userSession,
 	) {
 		$this->userId = (string)$currentUser->getUID();
-		$this->user = $currentUser->getUser();
+		$this->user = $userSession->getUser();
 	}
 
 	#[\Override]
