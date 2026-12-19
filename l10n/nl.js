@@ -73,7 +73,7 @@ OC.L10N.register(
     "Hourly" : "Per uur",
     "Daily" : "Dagelijks",
     "Weekly" : "Wekelijks",
-    "You commented" : "Je reageerde",
+    "You commented" : "Je hebt gereageerd",
     "Message deleted by author" : "Bericht door auteur verwijderd",
     "Open {filename}" : "{filename} openen",
     "in {path}" : "in {path}",
