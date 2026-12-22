@@ -1001,18 +1001,32 @@ class FilesHooks {
 	 */
 	protected function unshareLink(IShare $share) {
 		$owner = $share->getSharedBy();
+		$file = [$share->getNodeId() => $share->getTarget()];
 
 		if ($share->isExpired()) {
 			// Link expired
 			$actionSharer = 'link_expired';
 			$actionOwner = 'link_by_expired';
+			$sharerParams = [$file];
+			$ownerParams = [$file, $share->getSharedBy()];
 		} else {
+			$removedBy = $this->currentUser->getUID() ?? $share->getSharedBy();
 			$actionSharer = 'unshared_link_self';
+			$sharerParams = [$file];
+			if ($removedBy !== $share->getSharedBy()) {
+				$actionSharer = 'unshared_link_by';
+				$sharerParams = [$file, $removedBy];
+			}
 			$actionOwner = 'unshared_link_by';
+			$ownerParams = [$file, $removedBy];
+			if ($removedBy === $share->getShareOwner()) {
+				$actionOwner = 'unshared_link_self';
+				$ownerParams = [$file];
+			}
 		}
 
 		$this->addNotificationsForUser(
-			$owner, $actionSharer, [[$share->getNodeId() => $share->getTarget()]],
+			$owner, $actionSharer, $sharerParams,
 			$share->getNodeId(), $share->getTarget(), $share->getNodeType() === 'file',
 			$this->userSettings->getUserSetting($owner, 'email', Files_Sharing::TYPE_SHARED) ? $this->userSettings->getUserSetting($owner, 'setting', 'batchtime') : false,
 			(bool)$this->userSettings->getUserSetting($owner, 'notification', Files_Sharing::TYPE_SHARED),
@@ -1021,7 +1035,7 @@ class FilesHooks {
 		if ($share->getSharedBy() !== $share->getShareOwner()) {
 			$owner = $share->getShareOwner();
 			$this->addNotificationsForUser(
-				$owner, $actionOwner, [[$share->getNodeId() => $share->getTarget()], $share->getSharedBy()],
+				$owner, $actionOwner, $ownerParams,
 				$share->getNodeId(), $share->getTarget(), $share->getNodeType() === 'file',
 				$this->userSettings->getUserSetting($owner, 'email', Files_Sharing::TYPE_SHARED) ? $this->userSettings->getUserSetting($owner, 'setting', 'batchtime') : false,
 				(bool)$this->userSettings->getUserSetting($owner, 'notification', Files_Sharing::TYPE_SHARED),
