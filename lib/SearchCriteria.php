@@ -47,11 +47,25 @@ final readonly class SearchCriteria {
 	 */
 	public const MAX_ACTOR_LENGTH = 64;
 
+	/**
+	 * Longest resource type we accept. Matches `activity_resource`.`resource_type`,
+	 * which is a varchar(32).
+	 */
+	public const MAX_RESOURCE_TYPE_LENGTH = 32;
+
+	/**
+	 * Longest resource id we accept. Matches `activity_resource`.`resource_id`,
+	 * which is a varchar(64).
+	 */
+	public const MAX_RESOURCE_ID_LENGTH = 64;
+
 	private function __construct(
 		public ?string $term,
 		public ?int $from,
 		public ?int $to,
 		public ?string $actor,
+		public ?string $resourceType = null,
+		public ?string $resourceId = null,
 	) {
 	}
 
@@ -75,12 +89,14 @@ final readonly class SearchCriteria {
 	 * @param int $from Only match activities at or after this Unix timestamp
 	 * @param int $to Only match activities at or before this Unix timestamp
 	 * @param string $actor Only match activities authored by this account
+	 * @param string $resourceType Only match activities linked to a resource of this type
+	 * @param string $resourceId Only match activities linked to this resource. Requires $resourceType
 	 *
 	 * @throws InvalidSearchCriteriaException when the input cannot be used
 	 *
 	 * @psalm-pure
 	 */
-	public static function create(string $term = '', int $from = 0, int $to = 0, string $actor = ''): self {
+	public static function create(string $term = '', int $from = 0, int $to = 0, string $actor = '', string $resourceType = '', string $resourceId = ''): self {
 		$term = trim($term);
 		if ($term === '') {
 			$term = null;
@@ -117,7 +133,28 @@ final readonly class SearchCriteria {
 			);
 		}
 
-		return new self($term, $from, $to, $actor);
+		$resourceType = trim($resourceType);
+		if ($resourceType === '') {
+			$resourceType = null;
+		} elseif (mb_strlen($resourceType) > self::MAX_RESOURCE_TYPE_LENGTH) {
+			throw new InvalidSearchCriteriaException(
+				'Resource type must be at most ' . self::MAX_RESOURCE_TYPE_LENGTH . ' characters long',
+			);
+		}
+
+		$resourceId = trim($resourceId);
+		if ($resourceId === '') {
+			$resourceId = null;
+		} elseif ($resourceType === null) {
+			// Resource ids are only unique within their type
+			throw new InvalidSearchCriteriaException('Resource id must be given together with a resource type');
+		} elseif (mb_strlen($resourceId) > self::MAX_RESOURCE_ID_LENGTH) {
+			throw new InvalidSearchCriteriaException(
+				'Resource id must be at most ' . self::MAX_RESOURCE_ID_LENGTH . ' characters long',
+			);
+		}
+
+		return new self($term, $from, $to, $actor, $resourceType, $resourceId);
 	}
 
 	public function hasTerm(): bool {
@@ -132,8 +169,12 @@ final readonly class SearchCriteria {
 		return $this->actor !== null;
 	}
 
+	public function hasResource(): bool {
+		return $this->resourceType !== null;
+	}
+
 	public function isEmpty(): bool {
-		return !$this->hasTerm() && !$this->hasDateRange() && !$this->hasActor();
+		return !$this->hasTerm() && !$this->hasDateRange() && !$this->hasActor() && !$this->hasResource();
 	}
 
 	/**
@@ -156,6 +197,12 @@ final readonly class SearchCriteria {
 		}
 		if ($this->actor !== null) {
 			$parameters['actor'] = $this->actor;
+		}
+		if ($this->resourceType !== null) {
+			$parameters['resource_type'] = $this->resourceType;
+		}
+		if ($this->resourceId !== null) {
+			$parameters['resource_id'] = $this->resourceId;
 		}
 		return $parameters;
 	}
