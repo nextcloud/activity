@@ -14,6 +14,7 @@ use OCA\Activity\Extension\Files_Sharing;
 use OCA\Circles\CirclesManager;
 use OCA\Circles\Model\Member;
 use OCA\Files_Sharing\SharedMount;
+use OCP\Activity\IEvent;
 use OCP\Activity\IManager;
 use OCP\BackgroundJob\IJobList;
 use OCP\Constants;
@@ -49,6 +50,13 @@ class FilesHooks {
 	protected string $oldParentPath;
 	protected string $oldParentOwner;
 	protected int $oldParentId;
+
+	/** Number of open activity transactions, as they can be nested */
+	private int $openTransactions = 0;
+	/** @var list<IEvent> Activities to write before the open transaction is committed */
+	private array $pendingActivities = [];
+	/** @var list<array{0: IEvent, 1: int}> Mails to write before the open transaction is committed */
+	private array $pendingMails = [];
 
 	public function __construct(
 		private readonly IManager $manager,
@@ -1239,33 +1247,66 @@ class FilesHooks {
 			return;
 		}
 
-		// Add activity to stream
-		$activityId = $this->activityData->send($event);
-
-		if ($activityId && !$selfAction && $notificationSetting) {
-			$this->notificationGenerator->sendNotificationForEvent($event, $activityId, $notificationSetting);
+		$sendNotification = !$selfAction && $notificationSetting;
+		if ($this->openTransactions > 0 && !$sendNotification) {
+			// Only the notification needs the id of the activity
+			$this->pendingActivities[] = $event;
+		} else {
+			$activityId = $this->activityData->send($event);
+			if ($activityId && $sendNotification) {
+				$this->notificationGenerator->sendNotificationForEvent($event, $activityId, $notificationSetting);
+			}
 		}
 
 		// Add activity to mail queue
 		if ($emailSetting !== false && !$selfAction) {
 			$latestSend = time() + $emailSetting;
-			$this->activityData->storeMail($event, $latestSend);
+			if ($this->openTransactions > 0) {
+				$this->pendingMails[] = [$event, $latestSend];
+			} else {
+				$this->activityData->storeMail($event, $latestSend);
+			}
+		}
+
+		if (max(count($this->pendingActivities), count($this->pendingMails)) >= Data::MAX_ROWS_PER_INSERT) {
+			$this->writePendingActivities();
 		}
 	}
 
+	/**
+	 * Activities and mails that are added until the transaction is committed
+	 * are collected and written together
+	 */
 	protected function startActivityTransaction(): bool {
 		$this->connection->beginTransaction();
+		$this->openTransactions++;
 		return $this->notificationManager->defer();
 	}
 
+	private function writePendingActivities(): void {
+		if ($this->pendingActivities !== []) {
+			$this->activityData->sendMany($this->pendingActivities);
+			$this->pendingActivities = [];
+		}
+		if ($this->pendingMails !== []) {
+			$this->activityData->storeManyMails($this->pendingMails);
+			$this->pendingMails = [];
+		}
+	}
+
 	protected function commitActivityTransaction(bool $shouldFlush): void {
+		$this->writePendingActivities();
 		if ($shouldFlush) {
 			$this->notificationManager->flush();
 		}
 		$this->connection->commit();
+		$this->openTransactions--;
 	}
 
 	protected function rollbackActivityTransaction(bool $shouldFlush): void {
+		$this->openTransactions--;
+		$this->pendingActivities = [];
+		$this->pendingMails = [];
 		$this->connection->rollBack();
 		if ($shouldFlush) {
 			// The notification manager has no way to discard deferred

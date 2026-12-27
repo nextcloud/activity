@@ -28,6 +28,7 @@ use OCA\Activity\AppInfo\Application;
 use OCA\Activity\Data;
 use OCA\Activity\UserSettings;
 use OCP\Activity\Exceptions\FilterNotFoundException;
+use OCP\Activity\IEvent;
 use OCP\Activity\IManager;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\IRootFolder;
@@ -222,6 +223,86 @@ class DataTest extends TestCase {
 		$this->deleteTestActivities();
 	}
 
+	/**
+	 * @return IEvent[] one more than fits into a single insert, plus one without an affected user
+	 */
+	private function getManyEvents(int $time): array {
+		$events = [];
+		for ($i = 0; $i <= Data::MAX_ROWS_PER_INSERT; $i++) {
+			$events[] = $this->realActivityManager->generateEvent()
+				->setApp('test')
+				->setType('type')
+				->setAuthor('author')
+				->setAffectedUser('user' . $i)
+				->setTimestamp($time + $i)
+				->setSubject('subject', [[42 => '/folder' . $i . '/file.txt']])
+				->setObject('files', 42, '/folder' . $i . '/file.txt')
+				->setLink('https://example.com/' . $i);
+		}
+		$events[] = $this->realActivityManager->generateEvent()
+			->setApp('test')
+			->setType('type')
+			->setSubject('subject');
+		return $events;
+	}
+
+	/**
+	 * @param string[] $columns
+	 */
+	private function getTestRows(string $table, string $appColumn, string $orderColumn, array $columns): array {
+		$query = $this->dbConnection->getQueryBuilder();
+		$query->select(...$columns)
+			->from($table)
+			->where($query->expr()->eq($appColumn, $query->createNamedParameter('test')))
+			->orderBy($orderColumn, 'ASC');
+		return $query->executeQuery()->fetchAll();
+	}
+
+	public function testSendMany(): void {
+		$this->deleteTestActivities();
+		$columns = ['subject', 'subjectparams', 'message', 'messageparams', 'file', 'link', 'user', 'affecteduser', 'timestamp', 'priority', 'type', 'object_type', 'object_id'];
+		$events = $this->getManyEvents(time());
+
+		foreach ($events as $event) {
+			$this->data->send($event);
+		}
+		$expected = $this->getTestRows('activity', 'app', 'timestamp', $columns);
+		$this->assertCount(Data::MAX_ROWS_PER_INSERT + 1, $expected);
+		$this->deleteTestActivities();
+
+		$this->data->sendMany($events);
+		$this->assertSame($expected, $this->getTestRows('activity', 'app', 'timestamp', $columns));
+
+		$this->deleteTestActivities();
+	}
+
+	public function testStoreManyMails(): void {
+		$this->deleteTestMails();
+		$columns = ['amq_subject', 'amq_subjectparams', 'amq_affecteduser', 'amq_timestamp', 'amq_type', 'amq_latest_send', 'object_type', 'object_id'];
+		$events = $this->getManyEvents(time());
+
+		foreach ($events as $event) {
+			$this->data->storeMail($event, $event->getTimestamp() + 3600);
+		}
+		$expected = $this->getTestRows('activity_mq', 'amq_appid', 'amq_timestamp', $columns);
+		$this->assertCount(Data::MAX_ROWS_PER_INSERT + 1, $expected);
+		$this->deleteTestMails();
+
+		$this->data->storeManyMails(array_map(static fn (IEvent $event): array => [$event, $event->getTimestamp() + 3600], $events));
+		$this->assertSame($expected, $this->getTestRows('activity_mq', 'amq_appid', 'amq_timestamp', $columns));
+
+		$this->deleteTestMails();
+	}
+
+	public function testSendManyWithoutEvents(): void {
+		$connection = $this->createMock(IDBConnection::class);
+		$connection->expects($this->never())->method('getQueryBuilder');
+		$data = new Data($this->realActivityManager, $connection, $this->logger, $this->config, $this->rootFolder);
+
+		$data->sendMany([]);
+		$data->storeManyMails([]);
+	}
+
 	public function testCountDownloads(): void {
 		$this->deleteTestActivities();
 		$user = self::getUniqueID('testing');
@@ -311,6 +392,8 @@ class DataTest extends TestCase {
 
 		$result = $this->data->send($event);
 		$this->assertSame($expectedInsert, $result !== 0);
+		$this->data->sendMany([$event]);
+		$this->assertCount($expectedInsert ? 2 : 0, $this->getTestRows('activity', 'app', 'activity_id', ['activity_id']));
 
 		$qb = $this->dbConnection->getQueryBuilder();
 		$row = $qb->select('user', 'affecteduser')
