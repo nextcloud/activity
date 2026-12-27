@@ -35,7 +35,7 @@ This file is generated from multiple sources. Included packages:
 	- version: 6.0.7
 	- license: MIT
 - axios
-	- version: 1.20.0
+	- version: 1.23.0
 	- license: MIT
 - floating-vue
 	- version: 5.2.2
