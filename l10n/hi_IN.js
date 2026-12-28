@@ -24,6 +24,7 @@ OC.L10N.register(
     "Last 30 days" : "पिछले 30 दिन",
     "Custom range" : "कस्टम सीमा",
     "Clear search" : "खोज साफ़ करें",
+    "Anyone" : "Anyone",
     "Send email" : "ईमेल भेजें",
     "Send push notification" : "पुश नोटिफ़िकेशन भेजें ",
     "Activity notification configuration" : "गतिविधि अधिसूचना कॉन्फ़िगरेशन",

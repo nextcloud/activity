@@ -36,6 +36,7 @@ OC.L10N.register(
     "Last 30 days" : "30 ມື້ຜ່ານມາ",
     "Custom range" : "ກຳນົດຊ່ວງເອງ",
     "Clear search" : "Clear search",
+    "Anyone" : "Anyone",
     "Clear filters" : "Clear filters",
     "From" : "ຈາກ",
     "To" : "ເຖິງ",

@@ -21,6 +21,7 @@ OC.L10N.register(
     "Hello %s," : "Salve %s,",
     "There was some activity at %s" : "Aliqua actio apud %s",
     "Today" : "Hodie",
+    "Anyone" : "Anyone",
     "Yesterday" : "Heri"
 },
 "nplurals=2; plural=(n != 1);");

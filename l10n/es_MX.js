@@ -35,6 +35,7 @@ OC.L10N.register(
     "Last 7 days" : "Últimos 7 días",
     "Last 30 days" : "Últimos 30 días",
     "Clear search" : "Limpiar búsqueda",
+    "Anyone" : "Anyone",
     "From" : "De",
     "To" : "Para",
     "Send email" : "Enviar correo electrónico",

@@ -22,6 +22,7 @@ OC.L10N.register(
     "Activity" : "Activitat",
     "Notifications" : "Notificacions",
     "Today" : "Uèi",
+    "Anyone" : "Anyone",
     "Clear filters" : "Escafar los filtres",
     "From" : "De",
     "Send email" : "Enviar email",

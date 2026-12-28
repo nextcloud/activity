@@ -23,6 +23,7 @@ OC.L10N.register(
     "Today" : "Oe",
     "Last 7 days" : "Ùrtimas 7 dies",
     "Last 30 days" : "Ùrtimas 30 dies",
+    "Anyone" : "Anyone",
     "From" : "Dae",
     "To" : "A",
     "Send email" : "Imbia messàgiu de posta eletrònica",
