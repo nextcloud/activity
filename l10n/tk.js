@@ -5,6 +5,7 @@ OC.L10N.register(
     "Activity" : "işjeňlik we hereket",
     "Notifications" : "Duýduryşlar",
     "Today" : "Şu gün",
+    "Anyone" : "Anyone",
     "Send email" : "E-poçta iber",
     "Yesterday" : "Düýn",
     "More" : "Has köp",

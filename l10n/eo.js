@@ -31,6 +31,7 @@ OC.L10N.register(
     "Last 7 days" : "Lastaj 7 tagoj",
     "Last 30 days" : "Lastaj 30 tagoj",
     "Clear search" : "Viŝi serĉon",
+    "Anyone" : "Anyone",
     "From" : "De",
     "To" : "Al",
     "Send email" : "Sendi retpoŝtmesaĝon",

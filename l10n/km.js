@@ -22,6 +22,7 @@ OC.L10N.register(
     "Activity" : "សកម្មភាព",
     "Notifications" : "ការ​ជូន​ដំណឹង",
     "Today" : "ថ្ងៃ​នេះ",
+    "Anyone" : "Anyone",
     "Send email" : "ផ្ញើ​អ៊ីមែល",
     "Yesterday" : "ម្សិលមិញ",
     "Less" : "តិច",

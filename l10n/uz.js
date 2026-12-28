@@ -35,6 +35,7 @@ OC.L10N.register(
     "Last 7 days" : "Oxirgi 7 kun",
     "Last 30 days" : "Oxirgi 30 kun",
     "Clear search" : "Qidiruvni tozalash",
+    "Anyone" : "Anyone",
     "From" : "Dan",
     "To" : "Gacha",
     "Send email" : "Xabar yuborish",

@@ -16,6 +16,7 @@ OC.L10N.register(
     "Activity" : "Activitate",
     "Notifications" : "Notificationes",
     "Today" : "Hodie",
+    "Anyone" : "Anyone",
     "Send email" : "Inviar message de e-posta",
     "Yesterday" : "Heri",
     "Less" : "Minus",

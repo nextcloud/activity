@@ -26,6 +26,7 @@ OC.L10N.register(
     "Last 7 days" : "7 n wussan yezrin",
     "Last 30 days" : "30 n wussan aya yezrin",
     "Clear search" : "Sfeḍ anadi",
+    "Anyone" : "Anyone",
     "Clear filters" : "Sfeḍ imsizedgen",
     "From" : "Seg",
     "To" : "Ɣer",

@@ -17,6 +17,7 @@ OC.L10N.register(
     "Mail" : "पत्र",
     "Activity" : "गतिविधि",
     "Today" : "आज",
+    "Anyone" : "Anyone",
     "Yesterday" : "हिजो",
     "You need to set up your email address before you can receive notification emails." : "अग्रसूचना ईमेलहरू प्राप्त गर्नु अघि तपाईंले आफ्नो ईमेल ठेगाना सेट अप गर्न आवश्यक छ।",
     "Send activity emails" : "गतिविधिको इमेलहरू पठाउनुहोस्",

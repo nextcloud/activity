@@ -16,6 +16,7 @@ OC.L10N.register(
     "Mail" : "ایمیل",
     "Activity" : "کړنې",
     "Today" : "نن",
+    "Anyone" : "Anyone",
     "Yesterday" : "پرون",
     "You need to set up your email address before you can receive notification emails." : "د خبرتياوو ترلاسه کولو نه مخکې بايد خپل ايمېل ادرس ترتيب کړئ.",
     "Send activity emails" : "کړنې په ايمیل کې لېږل",

@@ -24,6 +24,7 @@ OC.L10N.register(
     "Notifications" : "Paziņojumi",
     "Today" : "Šodien",
     "Clear search" : "Notīrīt meklēšanu",
+    "Anyone" : "Anyone",
     "From" : "No",
     "To" : "Līdz",
     "Send email" : "Nosūtīt e-pasta ziņojumu",

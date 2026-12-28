@@ -28,6 +28,7 @@ OC.L10N.register(
     "This application enables people to view a log of activities about them, their files or other data." : "Esta aplicación permite a las personas visualizar un registro de actividades sobre ellos, sus archivos u otros datos.",
     "This app allows people to see actions related to their files and data in Nextcloud.\n\t\tEach person can configure their individual activity settings in the personal settings,\n\t\tto choose which activity should be pushed to mobile phones, sent via email\n\t\tor whether a daily summary is sent each morning.\n\t\tMore information is available in the Activity documentation." : "Esta app permite a la gente ver las acciones relacionadas con sus archivos y datos en Nextcloud.\n\t\tCada persona puede configurar sus ajustes de actividad en las configuraciones personales,\n\t\tpara seleccionar que actividades deberían ser notificadas en sus teléfonos móviles, enviadas por correo\n\t\to si un resumen diario se envía cada mañana.\n\t\tHay mas información disponible en la documentación de Activity.",
     "Today" : "Hoy",
+    "Anyone" : "Anyone",
     "Send email" : "Enviar correo electrónico",
     "Send push notification" : "Enviar notificación",
     "Activity notification configuration" : "Configuración de notificaciones de actividad",
