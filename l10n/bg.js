@@ -36,6 +36,7 @@ OC.L10N.register(
     "Last 30 days" : "Последните 30 дни",
     "Custom range" : "Персонализиран диапазон",
     "Clear search" : "Изчисти търсенето",
+    "Anyone" : "Anyone",
     "From" : "От",
     "To" : "До",
     "Send email" : "Изпращане на имейл",

@@ -19,6 +19,7 @@
     "Hello %s," : "Salve %s,",
     "There was some activity at %s" : "Aliqua actio apud %s",
     "Today" : "Hodie",
+    "Anyone" : "Anyone",
     "Yesterday" : "Heri"
 },"pluralForm" :"nplurals=2; plural=(n != 1);"
 }

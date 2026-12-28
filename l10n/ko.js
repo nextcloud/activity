@@ -36,6 +36,7 @@ OC.L10N.register(
     "Last 30 days" : "지난 30일",
     "Custom range" : "맞춤 범위",
     "Clear search" : "찾기 초기화",
+    "Anyone" : "Anyone",
     "Clear filters" : "필터링 제거",
     "From" : "시작",
     "To" : "종료",

@@ -18,6 +18,7 @@ OC.L10N.register(
     "Activity" : "Actividad",
     "Notifications" : "Notificaciones",
     "Today" : "Hoy",
+    "Anyone" : "Anyone",
     "Send email" : "Enviar correo electrónico",
     "Yesterday" : "Ayer",
     "You need to set up your email address before you can receive notification emails." : "Necesitas configurar tu dirección de correo electrónico antes de que puedas recibir correos de notificación",

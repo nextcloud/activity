@@ -36,6 +36,7 @@ OC.L10N.register(
     "Last 30 days" : "Últimos 30 días",
     "Custom range" : "Intervalo personalizado",
     "Clear search" : "Limpar a busca",
+    "Anyone" : "Anyone",
     "Clear filters" : "Limpar os filtros",
     "From" : "Desde",
     "To" : "Ata",

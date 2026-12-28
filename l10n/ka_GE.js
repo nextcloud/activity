@@ -18,6 +18,7 @@ OC.L10N.register(
     "Activity" : "აქტივობა",
     "Notifications" : "შეტყობინებები",
     "Today" : "დღეს",
+    "Anyone" : "Anyone",
     "Send email" : "ელ-წერილის გაგზავნა",
     "Yesterday" : "გუშინ",
     "Less" : "უფრო ნაკლები",

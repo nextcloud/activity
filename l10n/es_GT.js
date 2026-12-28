@@ -20,6 +20,7 @@ OC.L10N.register(
     "Activity" : "Actividad",
     "Notifications" : "Notificaciones",
     "Today" : "Hoy",
+    "Anyone" : "Anyone",
     "From" : "De",
     "To" : "Para",
     "Send email" : "Enviar correo electrónico",

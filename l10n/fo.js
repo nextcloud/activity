@@ -7,6 +7,7 @@ OC.L10N.register(
     "Mail" : "Post",
     "Activity" : "Virksemi",
     "Today" : "Ídag",
+    "Anyone" : "Anyone",
     "Send email" : "Send t-post",
     "Yesterday" : "Ígjár",
     "As soon as possible" : "So skjótt sum gjørligt",

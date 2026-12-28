@@ -35,6 +35,7 @@ OC.L10N.register(
     "Last 7 days" : "Последњих 7 дана",
     "Last 30 days" : "Последњих 30 дана",
     "Clear search" : "Обриши претрагу",
+    "Anyone" : "Anyone",
     "Clear filters" : "Уклони филтере",
     "From" : "Од",
     "To" : "За",

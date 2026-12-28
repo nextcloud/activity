@@ -18,6 +18,7 @@ OC.L10N.register(
     "Activity" : "Obererezh",
     "Notifications" : "Kemennadennoù",
     "Today" : "Hiziv",
+    "Anyone" : "Anyone",
     "Send email" : "Kas postel",
     "Yesterday" : "Dec'h",
     "More" : "Muioc'h",

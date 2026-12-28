@@ -35,6 +35,7 @@ OC.L10N.register(
     "Last 7 days" : "Апошнія 7 дзён",
     "Last 30 days" : "Апошнія 30 дзён",
     "Clear search" : "Ачысціць пошук",
+    "Anyone" : "Anyone",
     "Clear filters" : "Ачысціць фільтры",
     "From" : "З",
     "To" : "На",

@@ -15,6 +15,7 @@ OC.L10N.register(
     "Activity" : "Fəallıq",
     "Notifications" : "Xəbərdarlıqlar",
     "Today" : "Bu gün",
+    "Anyone" : "Anyone",
     "Send email" : "Email yolla",
     "Send push notification" : "Push bildiriş göndər",
     "Yesterday" : "Dünən",

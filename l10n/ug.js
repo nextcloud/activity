@@ -35,6 +35,7 @@ OC.L10N.register(
     "Last 7 days" : "ئاخىرقى 7 كۈن",
     "Last 30 days" : "ئاخىرقى 30 كۈن",
     "Clear search" : "ئىزدەشنى تازىلاش",
+    "Anyone" : "Anyone",
     "Clear filters" : "سۈزگۈچنى تازىلاش",
     "From" : "دىن",
     "To" : "غا",
