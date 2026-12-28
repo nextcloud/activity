@@ -5,6 +5,7 @@ OC.L10N.register(
     "Activity" : "Aktivnost",
     "Notifications" : "Notifikacija",
     "Today" : "Danas",
+    "Anyone" : "Anyone",
     "Send email" : "Pošalji e-poštu",
     "Yesterday" : "Jučer",
     "Less" : "Manje",

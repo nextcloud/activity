@@ -4,6 +4,7 @@ OC.L10N.register(
     "Activity" : "Gnìomhachd",
     "Notifications" : "Brathan",
     "Today" : "An-diugh",
+    "Anyone" : "Anyone",
     "Yesterday" : "An-dè",
     "More" : "Barrachd",
     "Home" : "Dachaigh",

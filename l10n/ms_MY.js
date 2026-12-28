@@ -31,6 +31,7 @@ OC.L10N.register(
     "Last 30 days" : "30 hari lepas",
     "Custom range" : "Julat tersuai",
     "Clear search" : "Kosongkan carian",
+    "Anyone" : "Anyone",
     "Send email" : "Menghantar E-mel",
     "Send push notification" : "Menghantar notifikasi",
     "Activity notification configuration" : "Konfigurasi pemberitahuan aktiviti",

@@ -34,6 +34,7 @@ OC.L10N.register(
     "Today" : "Hôm nay",
     "Last 7 days" : "7 ngày trước",
     "Last 30 days" : "30 ngày trước",
+    "Anyone" : "Anyone",
     "From" : "Từ",
     "To" : "Tới",
     "Send email" : "Gửi email",

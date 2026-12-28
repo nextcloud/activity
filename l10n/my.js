@@ -15,6 +15,7 @@ OC.L10N.register(
     "Mail" : "စာ",
     "Activity" : "လုပ်ဆောင်မှု",
     "Today" : "ယနေ့",
+    "Anyone" : "Anyone",
     "Yesterday" : "မနေ့က",
     "in {path}" : "{path} တွင်",
     "Home" : "ပင်မစာမျက်နှာ",

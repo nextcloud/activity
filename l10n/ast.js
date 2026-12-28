@@ -30,6 +30,7 @@ OC.L10N.register(
     "Today" : "Güei",
     "Last 7 days" : "Los últimos 7 díes",
     "Last 30 days" : "Los últimos 30 díes",
+    "Anyone" : "Anyone",
     "From" : "De",
     "To" : "Pa",
     "Send email" : "Unviar un corréu electrónicu",

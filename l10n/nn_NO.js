@@ -24,6 +24,7 @@ OC.L10N.register(
     "Last 7 days" : "Siste 7 dagar",
     "Last 30 days" : "Siste 30 dagar",
     "Clear search" : "Tøm søk",
+    "Anyone" : "Anyone",
     "Send email" : "Send e-post",
     "Yesterday" : "i går",
     "Less" : "Mindre",

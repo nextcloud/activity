@@ -21,6 +21,7 @@ OC.L10N.register(
     "Activity" : "क्रिया",
     "Notifications" : "अधिसूचना",
     "Today" : "आज",
+    "Anyone" : "Anyone",
     "Yesterday" : "काल",
     "As soon as possible" : "लवकरात लवकर",
     "Hourly" : "ताशी",
