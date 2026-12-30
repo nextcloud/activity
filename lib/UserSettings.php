@@ -12,6 +12,7 @@ use OCP\Activity\ActivitySettings;
 use OCP\Activity\Exceptions\SettingNotFoundException;
 use OCP\Activity\IManager;
 use OCP\Config\IUserConfig;
+use OCP\Config\ValueType;
 use OCP\IAppConfig;
 
 /**
@@ -196,26 +197,31 @@ class UserSettings {
 			unset($users[array_search($user, $users, true)]);
 		}
 
-		// Get the batch time setting from the database
+		// If the setting is enabled by default,
+		// we add all users that didn't set the preference yet.
+		$includeUnconfiguredUsers = !empty($users) && $this->getAdminSetting($method, $type);
+
+		$defaultBatchTime = self::BATCH_TIME_HOURLY;
+		$batchTimes = [];
 		if ($method === 'email') {
-			$potentialUsers = $this->userConfig->getValuesByUsers('activity', 'notify_setting_batchtime', userIds: array_keys($filteredUsers));
-			foreach ($potentialUsers as $user => $value) {
-				$filteredUsers[$user] = $value;
+			$defaultBatchTime = (int)$this->getAdminSetting('setting', 'batchtime');
+			$emailUsers = array_keys($filteredUsers);
+			if ($includeUnconfiguredUsers) {
+				$emailUsers = array_merge($emailUsers, array_values($users));
+			}
+
+			$batchTimes = empty($emailUsers) ? [] : $this->userConfig->getValuesByUsers('activity', 'notify_setting_batchtime', ValueType::INT, $emailUsers);
+			foreach (array_keys($filteredUsers) as $user) {
+				$filteredUsers[$user] = $batchTimes[$user] ?? $defaultBatchTime;
 			}
 		}
 
-		if (empty($users)) {
-			return $filteredUsers;
-		}
-
-		// If the setting is enabled by default,
-		// we add all users that didn't set the preference yet.
-		if ($this->getDefaultSetting($method, $type)) {
+		if ($includeUnconfiguredUsers) {
 			foreach ($users as $user) {
 				if ($method === 'notification') {
 					$filteredUsers[$user] = true;
 				} else {
-					$filteredUsers[$user] = $this->getDefaultSetting('setting', 'batchtime');
+					$filteredUsers[$user] = $batchTimes[$user] ?? $defaultBatchTime;
 				}
 			}
 		}
