@@ -35,6 +35,11 @@ class Data {
 	 */
 	public const MAX_HISTOGRAM_ROWS = 100000;
 
+	/**
+	 * Keeps bulk inserts below 1000 values, which is the lowest limit of the supported databases
+	 */
+	public const MAX_ROWS_PER_INSERT = 70;
+
 	private const ACTIVITY_COLUMNS = ['app', 'subject', 'subjectparams', 'message', 'messageparams', 'file', 'link', 'user', 'affecteduser', 'timestamp', 'priority', 'type', 'object_type', 'object_id'];
 	private const MAIL_COLUMNS = ['amq_appid', 'amq_subject', 'amq_subjectparams', 'amq_affecteduser', 'amq_timestamp', 'amq_type', 'amq_latest_send', 'object_type', 'object_id'];
 
@@ -130,6 +135,23 @@ class Data {
 	}
 
 	/**
+	 * Send many different events into the activity stream, when their ids are not needed
+	 *
+	 * @param IEvent[] $events
+	 * @throws Exception
+	 */
+	public function sendMany(array $events): void {
+		$rows = [];
+		foreach ($events as $event) {
+			if ($this->shouldSend($event)) {
+				$rows[] = $this->getActivityRow($event, $event->getAffectedUser());
+			}
+		}
+
+		$this->insertRows('activity', $rows);
+	}
+
+	/**
 	 * Send an event as email
 	 *
 	 * @param int $latestSendTime Activity $timestamp + batch setting of $affectedUser
@@ -143,19 +165,26 @@ class Data {
 			$this->insertMail = $this->createInsert('activity_mq', self::MAIL_COLUMNS);
 		}
 
-		$this->executeInsert($this->insertMail, self::MAIL_COLUMNS, [
-			'amq_appid' => $event->getApp(),
-			'amq_subject' => $event->getSubject(),
-			'amq_subjectparams' => json_encode($event->getSubjectParameters()),
-			'amq_affecteduser' => $event->getAffectedUser(),
-			'amq_timestamp' => $event->getTimestamp(),
-			'amq_type' => $event->getType(),
-			'amq_latest_send' => $latestSendTime,
-			'object_type' => $event->getObjectType(),
-			'object_id' => $event->getObjectId(),
-		]);
+		$this->executeInsert($this->insertMail, self::MAIL_COLUMNS, $this->getMailRow($event, $latestSendTime));
 
 		return true;
+	}
+
+	/**
+	 * Send many events as email
+	 *
+	 * @param list<array{0: IEvent, 1: int}> $mails Events with their latest send time
+	 * @throws Exception
+	 */
+	public function storeManyMails(array $mails): void {
+		$rows = [];
+		foreach ($mails as [$event, $latestSendTime]) {
+			if ($this->shouldSend($event)) {
+				$rows[] = $this->getMailRow($event, $latestSendTime);
+			}
+		}
+
+		$this->insertRows('activity_mq', $rows);
 	}
 
 	private function getActivityInsert(): IQueryBuilder {
@@ -185,6 +214,41 @@ class Data {
 			'object_type' => $event->getObjectType(),
 			'object_id' => $event->getObjectId(),
 		];
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function getMailRow(IEvent $event, int $latestSendTime): array {
+		return [
+			'amq_appid' => $event->getApp(),
+			'amq_subject' => $event->getSubject(),
+			'amq_subjectparams' => json_encode($event->getSubjectParameters()),
+			'amq_affecteduser' => $event->getAffectedUser(),
+			'amq_timestamp' => $event->getTimestamp(),
+			'amq_type' => $event->getType(),
+			'amq_latest_send' => $latestSendTime,
+			'object_type' => $event->getObjectType(),
+			'object_id' => $event->getObjectId(),
+		];
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $rows
+	 * @throws Exception
+	 */
+	private function insertRows(string $table, array $rows): void {
+		foreach (array_chunk($rows, self::MAX_ROWS_PER_INSERT) as $chunk) {
+			$query = $this->connection->getQueryBuilder();
+			$query->insert($table);
+			foreach ($chunk as $row) {
+				$query->addValues(array_map(
+					static fn (mixed $value) => $query->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR),
+					$row,
+				));
+			}
+			$query->executeStatement();
+		}
 	}
 
 	/**

@@ -1280,6 +1280,115 @@ class FilesHooksTest extends TestCase {
 		self::invokePrivate($this->filesHooks, 'addNotificationsForUser', [$user, $subject, $parameter, $fileId, $path, $isFile, $email, $notification, $type]);
 	}
 
+	private function addNotificationForUser(string $user, int|false $emailSetting, bool $notificationSetting): void {
+		self::invokePrivate($this->filesHooks, 'addNotificationsForUser', [
+			$user, 'changed_by', [[42 => '/file.txt'], 'user'], 42, '/file.txt', true, $emailSetting, $notificationSetting, Files::TYPE_FILE_CHANGED,
+		]);
+	}
+
+	private function useRealEvents(): void {
+		$this->urlGenerator->method('linkToRouteAbsolute')
+			->willReturn('https://example.com/files');
+		$this->activityManager->method('generateEvent')
+			->willReturnCallback(static fn (): IEvent => Server::get(IManager::class)->generateEvent());
+	}
+
+	public function testActivitiesOfTransactionAreWrittenTogether(): void {
+		$this->useRealEvents();
+
+		$written = $mails = [];
+		$this->data->method('sendMany')
+			->willReturnCallback(static function (array $events) use (&$written): void {
+				$written[] = array_map(static fn (IEvent $event): string => $event->getAffectedUser(), $events);
+			});
+		$this->data->method('storeManyMails')
+			->willReturnCallback(static function (array $newMails) use (&$mails): void {
+				$mails[] = array_map(static fn (array $mail): string => $mail[0]->getAffectedUser(), $newMails);
+			});
+		$this->data->expects($this->never())
+			->method('storeMail');
+		// Only the user with a notification needs the activity id at once
+		$this->data->expects($this->once())
+			->method('send')
+			->with($this->callback(static fn (IEvent $event): bool => $event->getAffectedUser() === 'notify'))
+			->willReturn(23);
+		$this->notificationGenerator->expects($this->once())
+			->method('sendNotificationForEvent')
+			->with($this->callback(static fn (IEvent $event): bool => $event->getAffectedUser() === 'notify'), 23, true);
+
+		$shouldFlush = self::invokePrivate($this->filesHooks, 'startActivityTransaction');
+		$this->addNotificationForUser('user', 3600, true);
+		$this->addNotificationForUser('notify', 3600, true);
+		$this->addNotificationForUser('mail', 3600, false);
+		$this->addNotificationForUser('stream', false, false);
+		$this->assertSame([], $written);
+		$this->assertSame([], $mails);
+
+		self::invokePrivate($this->filesHooks, 'commitActivityTransaction', [$shouldFlush]);
+		$this->assertSame([['user', 'mail', 'stream']], $written);
+		$this->assertSame([['notify', 'mail']], $mails);
+	}
+
+	public function testPendingActivitiesAreWrittenInBatches(): void {
+		$this->useRealEvents();
+
+		$written = [];
+		$this->data->method('sendMany')
+			->willReturnCallback(static function (array $events) use (&$written): void {
+				$written[] = count($events);
+			});
+
+		$shouldFlush = self::invokePrivate($this->filesHooks, 'startActivityTransaction');
+		for ($i = 0; $i <= Data::MAX_ROWS_PER_INSERT; $i++) {
+			$this->addNotificationForUser('user' . $i, false, false);
+		}
+		$this->assertSame([Data::MAX_ROWS_PER_INSERT], $written);
+
+		self::invokePrivate($this->filesHooks, 'commitActivityTransaction', [$shouldFlush]);
+		$this->assertSame([Data::MAX_ROWS_PER_INSERT, 1], $written);
+	}
+
+	public function testActivitiesOfNestedTransactions(): void {
+		$this->useRealEvents();
+
+		$written = [];
+		$this->data->method('sendMany')
+			->willReturnCallback(static function (array $events) use (&$written): void {
+				foreach ($events as $event) {
+					$written[] = $event->getAffectedUser();
+				}
+			});
+		$this->data->expects($this->once())
+			->method('send');
+
+		$outer = self::invokePrivate($this->filesHooks, 'startActivityTransaction');
+		$inner = self::invokePrivate($this->filesHooks, 'startActivityTransaction');
+		$this->addNotificationForUser('inner', false, false);
+		self::invokePrivate($this->filesHooks, 'commitActivityTransaction', [$inner]);
+		$this->addNotificationForUser('outer', false, false);
+		self::invokePrivate($this->filesHooks, 'commitActivityTransaction', [$outer]);
+		$this->assertSame(['inner', 'outer'], $written);
+
+		// Without a transaction there is nothing to wait for
+		$this->addNotificationForUser('single', false, false);
+	}
+
+	public function testRollbackDropsPendingActivities(): void {
+		$this->useRealEvents();
+
+		$this->data->expects($this->never())
+			->method('sendMany');
+		$this->data->expects($this->never())
+			->method('storeManyMails');
+
+		$shouldFlush = self::invokePrivate($this->filesHooks, 'startActivityTransaction');
+		$this->addNotificationForUser('mail', 3600, false);
+		self::invokePrivate($this->filesHooks, 'rollbackActivityTransaction', [$shouldFlush]);
+
+		$shouldFlush = self::invokePrivate($this->filesHooks, 'startActivityTransaction');
+		self::invokePrivate($this->filesHooks, 'commitActivityTransaction', [$shouldFlush]);
+	}
+
 	public function testLeaveShare(): void {
 		$filesHooks = $this->getFilesHooks([
 			'addNotificationsForUser',
