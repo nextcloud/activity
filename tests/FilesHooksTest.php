@@ -1467,6 +1467,66 @@ class FilesHooksTest extends TestCase {
 		$filesHooks->unShare($share);
 	}
 
+	public static function dataUnshareLinkActor(): array {
+		return [
+			'owner removes link created by resharee' => ['alice', 'bob', 'alice', false, [
+				['bob', 'unshared_link_by', [[42 => '/target'], 'alice']],
+				['alice', 'unshared_link_self', [[42 => '/target']]],
+			]],
+			'creator removes own link on shared file' => ['bob', 'bob', 'alice', false, [
+				['bob', 'unshared_link_self', [[42 => '/target']]],
+				['alice', 'unshared_link_by', [[42 => '/target'], 'bob']],
+			]],
+			'owner removes own link' => ['alice', 'alice', 'alice', false, [
+				['alice', 'unshared_link_self', [[42 => '/target']]],
+			]],
+			'no user removes link created by resharee' => [null, 'bob', 'alice', false, [
+				['bob', 'unshared_link_self', [[42 => '/target']]],
+				['alice', 'unshared_link_by', [[42 => '/target'], 'bob']],
+			]],
+			'link created by resharee expired' => ['alice', 'bob', 'alice', true, [
+				['bob', 'link_expired', [[42 => '/target']]],
+				['alice', 'link_by_expired', [[42 => '/target'], 'bob']],
+			]],
+		];
+	}
+
+	/**
+	 * @param list<array{0: string, 1: string, 2: array}> $expected
+	 */
+	#[DataProvider('dataUnshareLinkActor')]
+	public function testUnshareLinkActor(?string $currentUser, string $sharedBy, string $shareOwner, bool $expired, array $expected): void {
+		$filesHooks = $this->getFilesHooks(['addNotificationsForUser'], $currentUser);
+
+		$share = $this->createMock(IShare::class);
+		$share->method('getNodeId')
+			->willReturn(42);
+		$share->method('getTarget')
+			->willReturn('/target');
+		$share->method('getNodeType')
+			->willReturn('file');
+		$share->method('getSharedBy')
+			->willReturn($sharedBy);
+		$share->method('getShareOwner')
+			->willReturn($shareOwner);
+		$share->method('isExpired')
+			->willReturn($expired);
+
+		$this->settings->method('getUserSetting')
+			->willReturn(true);
+
+		$calls = [];
+		$filesHooks->expects($this->exactly(count($expected)))
+			->method('addNotificationsForUser')
+			->willReturnCallback(static function (string $user, string $subject, array $params) use (&$calls): void {
+				$calls[] = [$user, $subject, $params];
+			});
+
+		self::invokePrivate($filesHooks, 'unshareLink', [$share]);
+
+		$this->assertSame($expected, $calls);
+	}
+
 	// -----------------------------------------------------------------------
 	// fileMove / fileMovePost
 	// -----------------------------------------------------------------------
