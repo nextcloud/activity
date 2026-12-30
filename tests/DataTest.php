@@ -26,8 +26,11 @@ namespace OCA\Activity\Tests;
 
 use OCA\Activity\AppInfo\Application;
 use OCA\Activity\Data;
+use OCA\Activity\GroupHelper;
+use OCA\Activity\SearchCriteria;
 use OCA\Activity\UserSettings;
 use OCP\Activity\Exceptions\FilterNotFoundException;
+use OCP\Activity\IFilter;
 use OCP\Activity\IManager;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\IRootFolder;
@@ -35,6 +38,7 @@ use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IL10N;
 use OCP\Server;
+use OCP\Teams\ITeamManager;
 use OCP\Util;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -54,6 +58,10 @@ class DataTest extends TestCase {
 	protected NullLogger $logger;
 	protected IConfig&MockObject $config;
 	protected IRootFolder&MockObject $rootFolder;
+	protected ITeamManager&MockObject $teamManager;
+	/** @var array<string, ?string> objectType:objectId => owning team id */
+	private array $owningTeams = [];
+	private int $lastObjectId = 0;
 
 	protected function setUp(): void {
 		parent::setUp();
@@ -66,6 +74,9 @@ class DataTest extends TestCase {
 		$activityManager = $this->createMock(IManager::class);
 		$this->config = $this->createMock(IConfig::class);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->teamManager = $this->createMock(ITeamManager::class);
+		$this->teamManager->method('getOwningTeamId')
+			->willReturnCallback(fn (string $objectType, string $objectId): ?string => $this->owningTeams[$objectType . ':' . $objectId] ?? null);
 
 		$this->data = new Data(
 			$activityManager,
@@ -73,6 +84,7 @@ class DataTest extends TestCase {
 			$this->logger,
 			$this->config,
 			$this->rootFolder,
+			$this->teamManager,
 		);
 	}
 
@@ -407,9 +419,284 @@ class DataTest extends TestCase {
 	 */
 	protected function deleteTestActivities(): void {
 		$query = $this->dbConnection->getQueryBuilder();
+		$query->delete('activity_resource')
+			->where($query->expr()->like('resource_id', $query->createNamedParameter('test-team-%')));
+		$query->executeStatement();
+
+		$query = $this->dbConnection->getQueryBuilder();
 		$query->delete('activity')
 			->where($query->expr()->eq('app', $query->createNamedParameter('test')));
 		$query->executeStatement();
+	}
+
+	/**
+	 * @return array<int, string> resource_id by activity_id
+	 */
+	private function getOwnerResources(array $activityIds): array {
+		$query = $this->dbConnection->getQueryBuilder();
+		$query->select('activity_id', 'resource_id')
+			->from('activity_resource')
+			->where($query->expr()->eq('resource_type', $query->createNamedParameter(Data::RESOURCE_TYPE_OWNER)))
+			->andWhere($query->expr()->in('activity_id', $query->createNamedParameter($activityIds, IQueryBuilder::PARAM_INT_ARRAY)));
+		$result = $query->executeQuery();
+		$resources = [];
+		while ($row = $result->fetch()) {
+			$resources[(int)$row['activity_id']] = $row['resource_id'];
+		}
+		$result->closeCursor();
+		return $resources;
+	}
+
+	public static function dataSendOwningTeam(): array {
+		return [
+			['test-team-a', true],
+			[null, false],
+			['', false],
+		];
+	}
+
+	#[DataProvider('dataSendOwningTeam')]
+	public function testSendStoresOwningTeam(?string $teamId, bool $expectResource): void {
+		$this->deleteTestActivities();
+
+		$event = $this->realActivityManager->generateEvent();
+		$event->setApp('test')
+			->setType('type')
+			->setAuthor('author')
+			->setAffectedUser('affectedUser')
+			->setSubject('subject')
+			->setObject('deck_board', 42, 'board');
+		$this->owningTeams['deck_board:42'] = $teamId;
+
+		$activityId = $this->data->send($event);
+		$this->assertGreaterThan(0, $activityId);
+		$this->assertSame($expectResource ? [$activityId => $teamId] : [], $this->getOwnerResources([$activityId]));
+
+		$this->deleteTestActivities();
+	}
+
+	#[DataProvider('dataSendOwningTeam')]
+	public function testBulkSendStoresOwningTeam(?string $teamId, bool $expectResource): void {
+		$this->deleteTestActivities();
+
+		$event = $this->realActivityManager->generateEvent();
+		$event->setApp('test')
+			->setType('type')
+			->setAuthor('author')
+			->setTimestamp(time())
+			->setSubject('subject')
+			->setObject('deck_board', 42, 'board');
+		$this->owningTeams['deck_board:42'] = $teamId;
+
+		$activityIds = array_keys($this->data->bulkSend($event, ['user1', 'user2', 'user3']));
+		$this->assertCount(3, $activityIds);
+
+		$expected = $expectResource ? array_fill_keys($activityIds, $teamId) : [];
+		$this->assertEqualsCanonicalizing($expected, $this->getOwnerResources($activityIds));
+
+		$this->deleteTestActivities();
+	}
+
+	public function testSendWithoutObjectDoesNotLookUpOwningTeam(): void {
+		$this->teamManager->expects($this->never())
+			->method('getOwningTeamId');
+
+		$event = $this->realActivityManager->generateEvent();
+		$event->setApp('test')
+			->setType('type')
+			->setAuthor('author')
+			->setAffectedUser('affectedUser')
+			->setSubject('subject');
+
+		$activityId = $this->data->send($event);
+		$this->assertGreaterThan(0, $activityId);
+		$this->assertSame([], $this->getOwnerResources([$activityId]));
+
+		$this->deleteTestActivities();
+	}
+
+	public function testDeleteActivitiesRemovesOwnerResources(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('testing');
+
+		$expired = $this->sendOwnedActivity($user, 'test-team-a', time() - 2 * 365 * 24 * 3600);
+		$current = $this->sendOwnedActivity($user, 'test-team-a', time());
+
+		// Same shape as expire(), scoped to the test user so other activities survive
+		$this->data->deleteActivities([['timestamp', time() - 365 * 24 * 3600, '<'], ['affecteduser', $user]]);
+
+		$this->assertSame([$current => 'test-team-a'], $this->getOwnerResources([$expired, $current]));
+
+		$this->data->deleteActivities([['affecteduser', $user]]);
+		$this->assertSame([], $this->getOwnerResources([$expired, $current]));
+
+		$this->deleteTestActivities();
+	}
+
+	private function sendOwnedActivity(string $affectedUser, ?string $teamId, int $timestamp, string $type = 'file_changed'): int {
+		$event = $this->realActivityManager->generateEvent();
+		$event->setApp('test')
+			->setType($type)
+			->setAuthor('author')
+			->setAffectedUser($affectedUser)
+			->setTimestamp($timestamp)
+			->setSubject('subject')
+			->setObject('files', ++$this->lastObjectId, 'file.txt');
+		$this->owningTeams['files:' . $this->lastObjectId] = $teamId;
+		return $this->data->send($event);
+	}
+
+	/**
+	 * Run the stream for a user and return the activity ids in stream order
+	 *
+	 * @return array{ids: list<int>, has_more: bool}
+	 */
+	private function getStreamIds(Data $data, UserSettings $userSettings, string $user, ?array $ownerIds, int $limit = 50, string $filter = 'all', string $sort = 'desc'): array {
+		$rows = [];
+		$groupHelper = $this->createMock(GroupHelper::class);
+		$groupHelper->method('addActivity')
+			->willReturnCallback(function (array $row) use (&$rows): void {
+				$rows[] = (int)$row['activity_id'];
+			});
+
+		$response = $data->get($groupHelper, $userSettings, $user, 0, $limit, $sort, $filter, '', 0, false, null, $ownerIds);
+		return ['ids' => $rows, 'has_more' => $response['has_more']];
+	}
+
+	public function testGetFilteredByOwningTeam(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('testing');
+		$now = time();
+
+		$teamA = $this->sendOwnedActivity($user, 'test-team-a', $now - 30);
+		$teamB = $this->sendOwnedActivity($user, 'test-team-b', $now - 20);
+		$noTeam = $this->sendOwnedActivity($user, null, $now - 10);
+		// Same team but another affected user must never leak into the stream
+		$this->sendOwnedActivity(self::getUniqueID('other'), 'test-team-a', $now);
+
+		$data = $this->getUnfilteredData();
+		$userSettings = $this->getHistogramUserSettings();
+
+		$this->assertSame([$noTeam, $teamB, $teamA], $this->getStreamIds($data, $userSettings, $user, null)['ids']);
+		$this->assertSame([$teamA], $this->getStreamIds($data, $userSettings, $user, ['test-team-a'])['ids']);
+		$this->assertSame([$teamB, $teamA], $this->getStreamIds($data, $userSettings, $user, ['test-team-a', 'test-team-b'])['ids']);
+		$this->assertSame([], $this->getStreamIds($data, $userSettings, $user, ['test-team-unknown'])['ids']);
+
+		$this->deleteTestActivities();
+	}
+
+	public function testGetFilteredByResourceSearchCriteria(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('testing');
+		$now = time();
+
+		$teamA = $this->sendOwnedActivity($user, 'test-team-a', $now - 30);
+		$teamB = $this->sendOwnedActivity($user, 'test-team-b', $now - 20);
+		$this->sendOwnedActivity($user, null, $now - 10);
+
+		// A second resource on the same activity must not duplicate it
+		$query = $this->dbConnection->getQueryBuilder();
+		$query->insert('activity_resource')
+			->values([
+				'activity_id' => $query->createNamedParameter($teamA, IQueryBuilder::PARAM_INT),
+				'resource_type' => $query->createNamedParameter('test-other'),
+				'resource_id' => $query->createNamedParameter('test-team-x'),
+			])
+			->executeStatement();
+
+		$data = $this->getUnfilteredData();
+		$userSettings = $this->getHistogramUserSettings();
+		$ids = function (SearchCriteria $criteria) use ($data, $userSettings, $user): array {
+			$rows = [];
+			$groupHelper = $this->createMock(GroupHelper::class);
+			$groupHelper->method('addActivity')
+				->willReturnCallback(function (array $row) use (&$rows): void {
+					$rows[] = (int)$row['activity_id'];
+				});
+			$data->get($groupHelper, $userSettings, $user, 0, 50, 'desc', 'all', '', 0, false, $criteria);
+			return $rows;
+		};
+
+		$this->assertSame([$teamB, $teamA], $ids(SearchCriteria::create('', 0, 0, '', Data::RESOURCE_TYPE_OWNER)));
+		$this->assertSame([$teamA], $ids(SearchCriteria::create('', 0, 0, '', Data::RESOURCE_TYPE_OWNER, 'test-team-a')));
+		$this->assertSame([$teamA], $ids(SearchCriteria::create('', 0, 0, '', 'test-other')));
+		$this->assertSame([], $ids(SearchCriteria::create('', 0, 0, '', 'test-other', 'test-team-a')));
+
+		$counts = $data->getDailyCounts($userSettings, $user, 'all', $now - 3600, $now + 3600, new \DateTimeZone('UTC'), '', 0, SearchCriteria::create('', 0, 0, '', Data::RESOURCE_TYPE_OWNER, 'test-team-b'));
+		$this->assertSame(1, array_sum($counts['counts']));
+
+		$this->deleteTestActivities();
+	}
+
+	public function testGetWithNoOwningTeamsSkipsTheQuery(): void {
+		$connection = $this->createMock(IDBConnection::class);
+		$connection->expects($this->never())
+			->method('getQueryBuilder');
+		$data = new Data($this->createMock(IManager::class), $connection, $this->logger, $this->config, $this->rootFolder, $this->teamManager);
+
+		$response = $data->get($this->createMock(GroupHelper::class), $this->getHistogramUserSettings(), 'user', 0, 50, 'desc', 'all', '', 0, false, null, []);
+		$this->assertSame([], $response['data']);
+		$this->assertFalse($response['has_more']);
+
+		$this->assertSame([], $data->get($this->createMock(GroupHelper::class), $this->getHistogramUserSettings(), 'user', 0, 50, 'desc', 'all', '', 0, true, null, []));
+	}
+
+	public function testGetFilteredByOwningTeamRespectsUserSettings(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('testing');
+		$now = time();
+
+		$allowed = $this->sendOwnedActivity($user, 'test-team-a', $now - 10, 'allowed_type');
+		$this->sendOwnedActivity($user, 'test-team-a', $now, 'disabled_type');
+
+		$filter = $this->createMock(IFilter::class);
+		$filter->method('filterTypes')->willReturnArgument(0);
+		$filter->method('allowedApps')->willReturn([]);
+		$activityManager = $this->createMock(IManager::class);
+		$activityManager->method('getFilterById')->willReturn($filter);
+		$data = new Data($activityManager, $this->dbConnection, $this->logger, $this->config, $this->rootFolder, $this->teamManager);
+
+		$userSettings = $this->getHistogramUserSettings();
+		$userSettings->method('getNotificationTypes')->willReturn(['allowed_type']);
+
+		$this->assertSame([$allowed], $this->getStreamIds($data, $userSettings, $user, ['test-team-a'], 50, 'custom')['ids']);
+
+		$this->deleteTestActivities();
+	}
+
+	/**
+	 * More team ids than fit into one IN () list are split into several
+	 * queries, whose results must still form one correctly ordered page.
+	 */
+	public function testGetFilteredByManyOwningTeamsMergesChunks(): void {
+		$this->deleteTestActivities();
+		$user = self::getUniqueID('testing');
+		$now = time();
+
+		$ownerIds = [];
+		for ($i = 0; $i < Data::RESOURCE_ID_CHUNK_SIZE + 500; $i++) {
+			$ownerIds[] = 'test-team-' . $i;
+		}
+
+		// Alternate between a team in the first and one in the second chunk
+		$first = $this->sendOwnedActivity($user, 'test-team-0', $now - 40);
+		$second = $this->sendOwnedActivity($user, 'test-team-1200', $now - 30);
+		$third = $this->sendOwnedActivity($user, 'test-team-1', $now - 20);
+		$fourth = $this->sendOwnedActivity($user, 'test-team-1499', $now - 10);
+
+		$data = $this->getUnfilteredData();
+		$userSettings = $this->getHistogramUserSettings();
+
+		$this->assertSame(
+			['ids' => [$fourth, $third, $second], 'has_more' => true],
+			$this->getStreamIds($data, $userSettings, $user, $ownerIds, 3),
+		);
+		$this->assertSame(
+			['ids' => [$first, $second, $third, $fourth], 'has_more' => false],
+			$this->getStreamIds($data, $userSettings, $user, $ownerIds, 10, 'all', 'asc'),
+		);
+
+		$this->deleteTestActivities();
 	}
 
 	/**
@@ -452,6 +739,7 @@ class DataTest extends TestCase {
 			$this->logger,
 			$this->config,
 			$this->rootFolder,
+			$this->teamManager,
 		);
 	}
 

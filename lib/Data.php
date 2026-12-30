@@ -20,6 +20,7 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\IRootFolder;
 use OCP\IConfig;
 use OCP\IDBConnection;
+use OCP\Teams\ITeamManager;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -35,11 +36,24 @@ class Data {
 	 */
 	public const MAX_HISTOGRAM_ROWS = 100000;
 
+	/**
+	 * `activity_resource.resource_type` of the team owning the activity object
+	 */
+	public const RESOURCE_TYPE_OWNER = 'owner';
+
+	/**
+	 * Maximum number of resource ids bound into a single `IN ()` list, which
+	 * Oracle caps at 1000 entries
+	 */
+	public const RESOURCE_ID_CHUNK_SIZE = 1000;
+
 	private const ACTIVITY_COLUMNS = ['app', 'subject', 'subjectparams', 'message', 'messageparams', 'file', 'link', 'user', 'affecteduser', 'timestamp', 'priority', 'type', 'object_type', 'object_id'];
 	private const MAIL_COLUMNS = ['amq_appid', 'amq_subject', 'amq_subjectparams', 'amq_affecteduser', 'amq_timestamp', 'amq_type', 'amq_latest_send', 'object_type', 'object_id'];
+	private const RESOURCE_COLUMNS = ['activity_id', 'resource_type', 'resource_id'];
 
 	protected ?IQueryBuilder $insertActivity = null;
 	protected ?IQueryBuilder $insertMail = null;
+	protected ?IQueryBuilder $insertResource = null;
 
 	public function __construct(
 		protected IManager $activityManager,
@@ -47,6 +61,7 @@ class Data {
 		protected LoggerInterface $logger,
 		protected IConfig $config,
 		protected IRootFolder $rootFolder,
+		protected ITeamManager $teamManager,
 	) {
 	}
 
@@ -91,8 +106,14 @@ class Data {
 
 		$insert = $this->getActivityInsert();
 		$this->executeInsert($insert, self::ACTIVITY_COLUMNS, $this->getActivityRow($event, $event->getAffectedUser()));
+		$activityId = $insert->getLastInsertId();
 
-		return $insert->getLastInsertId();
+		$owningTeamId = $this->getOwningTeamId($event);
+		if ($activityId > 0 && $owningTeamId !== null) {
+			$this->insertOwnerResource($activityId, $owningTeamId);
+		}
+
+		return $activityId;
 	}
 
 	/**
@@ -116,6 +137,13 @@ class Data {
 			foreach ($affectedUsers as $affectedUser) {
 				$this->executeInsert($insert, self::ACTIVITY_COLUMNS, $this->getActivityRow($event, (string)$affectedUser));
 				$activityIds[$insert->getLastInsertId()] = (string)$affectedUser;
+			}
+
+			$owningTeamId = $this->getOwningTeamId($event);
+			if ($owningTeamId !== null) {
+				foreach (array_keys($activityIds) as $activityId) {
+					$this->insertOwnerResource($activityId, $owningTeamId);
+				}
 			}
 
 			$this->connection->commit();
@@ -163,6 +191,28 @@ class Data {
 			$this->insertActivity = $this->createInsert('activity', self::ACTIVITY_COLUMNS);
 		}
 		return $this->insertActivity;
+	}
+
+	private function getOwningTeamId(IEvent $event): ?string {
+		$objectType = $event->getObjectType();
+		$objectId = (string)$event->getObjectId();
+		if ($objectType === '' || $objectId === '' || $objectId === '0') {
+			return null;
+		}
+
+		$teamId = $this->teamManager->getOwningTeamId($objectType, $objectId);
+		return ($teamId === null || $teamId === '') ? null : $teamId;
+	}
+
+	private function insertOwnerResource(int $activityId, string $teamId): void {
+		if ($this->insertResource === null) {
+			$this->insertResource = $this->createInsert('activity_resource', self::RESOURCE_COLUMNS);
+		}
+		$this->executeInsert($this->insertResource, self::RESOURCE_COLUMNS, [
+			'activity_id' => $activityId,
+			'resource_type' => self::RESOURCE_TYPE_OWNER,
+			'resource_id' => $teamId,
+		]);
 	}
 
 	/**
@@ -231,12 +281,19 @@ class Data {
 	 *
 	 * @param bool $returnEvents return only the events
 	 * @param SearchCriteria|null $search Additional search term and date range restrictions
+	 * @param list<string>|null $ownerIds Only return activities owned by one of these teams.
+	 *                                    null applies no restriction, an empty list matches nothing.
 	 *
 	 */
-	public function get(GroupHelper $groupHelper, UserSettings $userSettings, string $user, int $since, int $limit, string $sort, string $filter, string $objectType = '', int $objectId = 0, bool $returnEvents = false, ?SearchCriteria $search = null): array {
+	public function get(GroupHelper $groupHelper, UserSettings $userSettings, string $user, int $since, int $limit, string $sort, string $filter, string $objectType = '', int $objectId = 0, bool $returnEvents = false, ?SearchCriteria $search = null, ?array $ownerIds = null): array {
 		// get current user
 		if ($user === '') {
 			throw new \OutOfBoundsException('Invalid user', 1);
+		}
+
+		if ($ownerIds === []) {
+			// The user is in no team, so no team stream can contain anything
+			return $returnEvents ? [] : ['data' => [], 'has_more' => false, 'headers' => []];
 		}
 
 		$limit = min(200, $limit);
@@ -248,7 +305,7 @@ class Data {
 			// Unknown filter => ignore and show all activities
 		}
 
-		$generator = $this->getActivityRows($userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search, $limit, $sort, $since);
+		$generator = $this->getActivityRows($userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search, $limit, $sort, $since, $ownerIds);
 
 		foreach ($generator as $row) {
 			$groupHelper->addActivity($row);
@@ -275,6 +332,7 @@ class Data {
 	 *
 	 * @param ?IFilter $activeFilter The applied filter, or null when unknown
 	 * @param int $since an activity id
+	 * @param list<string>|null $ownerIds Restrict to activities owned by one of these teams
 	 * @return \Generator<array> activity rows from DB
 	 */
 	private function getActivityRows(
@@ -288,6 +346,7 @@ class Data {
 		int $limit,
 		string $sort,
 		int $since,
+		?array $ownerIds = null,
 	): \Generator {
 		if ($filter === 'focused') {
 			$hasMore = false;
@@ -303,17 +362,85 @@ class Data {
 					$limit,
 					$sort,
 					$since,
+					$ownerIds,
 				);
 				yield from $generator;
 				$hasMore = $hasMore || $generator->getReturn();
 			}
 			return $hasMore;
 		}
+
+		if ($ownerIds === null) {
+			return yield from $this->queryActivityRows($userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search, $limit, $sort, $since, null);
+		}
+
+		$ownerIdChunks = array_chunk(array_values(array_unique($ownerIds)), self::RESOURCE_ID_CHUNK_SIZE);
+		if ($ownerIdChunks === []) {
+			return false;
+		}
+		if (count($ownerIdChunks) === 1) {
+			return yield from $this->queryActivityRows($userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search, $limit, $sort, $since, $ownerIdChunks[0]);
+		}
+
+		// Every activity has at most one owner, so the chunks are disjoint and
+		// their pages can be merged into one page without de-duplication
+		$rows = [];
+		$hasMore = false;
+		foreach ($ownerIdChunks as $ownerIdChunk) {
+			$generator = $this->queryActivityRows($userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search, $limit, $sort, $since, $ownerIdChunk);
+			foreach ($generator as $row) {
+				$rows[] = $row;
+			}
+			$hasMore = $hasMore || $generator->getReturn();
+		}
+
+		$direction = ($sort === 'asc') ? 1 : -1;
+		usort($rows, static fn (array $a, array $b): int => $direction * (
+			[(int)$a['timestamp'], (int)$a['activity_id']] <=> [(int)$b['timestamp'], (int)$b['activity_id']]
+		));
+
+		if (count($rows) > $limit) {
+			$hasMore = true;
+			$rows = array_slice($rows, 0, $limit);
+		}
+		yield from $rows;
+
+		return $hasMore;
+	}
+
+	/**
+	 * Run a single stream query
+	 *
+	 * @param list<string>|null $ownerIds At most {@see self::RESOURCE_ID_CHUNK_SIZE} team ids, or null for no restriction
+	 * @return \Generator<array> activity rows from DB
+	 */
+	private function queryActivityRows(
+		UserSettings $userSettings,
+		string $user,
+		string $filter,
+		?IFilter $activeFilter,
+		string $objectType,
+		int $objectId,
+		?SearchCriteria $search,
+		int $limit,
+		string $sort,
+		int $since,
+		?array $ownerIds,
+	): \Generator {
 		$query = $this->connection->getQueryBuilder();
 		$query->select('*')
 			->from('activity', 'a');
 
 		$this->applyStreamConditions($query, $userSettings, $user, $filter, $activeFilter, $objectType, $objectId, $search);
+
+		if ($ownerIds !== null) {
+			$resources = $this->connection->getQueryBuilder();
+			$resources->select('r.activity_id')
+				->from('activity_resource', 'r')
+				->where($resources->expr()->eq('r.resource_type', $query->createNamedParameter(self::RESOURCE_TYPE_OWNER)))
+				->andWhere($resources->expr()->in('r.resource_id', $query->createNamedParameter($ownerIds, IQueryBuilder::PARAM_STR_ARRAY)));
+			$query->andWhere($query->expr()->in('a.activity_id', $query->createFunction($resources->getSQL())));
+		}
 
 		if ($since) {
 			if ($sort === 'asc') {
@@ -529,8 +656,8 @@ class Data {
 	}
 
 	/**
-	 * Narrow a stream query down to a date range, a file path search term
-	 * and/or the account that authored the activity.
+	 * Narrow a stream query down to a date range, a file path search term,
+	 * the account that authored the activity and/or a linked resource.
 	 */
 	private function applySearchCriteria(IQueryBuilder $query, SearchCriteria $criteria): void {
 		if ($criteria->from !== null) {
@@ -549,6 +676,19 @@ class Data {
 
 		if ($criteria->actor !== null) {
 			$query->andWhere($query->expr()->eq('user', $query->createNamedParameter($criteria->actor)));
+		}
+
+		if ($criteria->resourceType !== null) {
+			// A subquery rather than a join, as an activity may be linked to
+			// several resources and must still only show up once
+			$resources = $this->connection->getQueryBuilder();
+			$resources->select('rs.activity_id')
+				->from('activity_resource', 'rs')
+				->where($resources->expr()->eq('rs.resource_type', $query->createNamedParameter($criteria->resourceType)));
+			if ($criteria->resourceId !== null) {
+				$resources->andWhere($resources->expr()->eq('rs.resource_id', $query->createNamedParameter($criteria->resourceId)));
+			}
+			$query->andWhere($query->expr()->in('activity_id', $query->createFunction($resources->getSQL())));
 		}
 	}
 
@@ -653,12 +793,30 @@ class Data {
 			return;
 		}
 		$this->logger->debug('Choosing regular activity delete', ['app' => 'activity']);
-		$deleteQuery = $this->connection->getQueryBuilder();
-		$deleteQuery->delete('activity');
 
-		$this->applyConditions($deleteQuery, $conditions);
-		// Dont use chunked delete - let the DB handle the large row count natively
-		$deleteQuery->executeStatement();
+		$this->connection->beginTransaction();
+		try {
+			// Remove the resources first, as they are found through their activity
+			$activityQuery = $this->connection->getQueryBuilder();
+			$activityQuery->select('activity_id')
+				->from('activity');
+			$resourceDeleteQuery = $this->connection->getQueryBuilder();
+			$this->applyConditions($activityQuery, $conditions, $resourceDeleteQuery);
+			$resourceDeleteQuery->delete('activity_resource')
+				->where($resourceDeleteQuery->expr()->in('activity_id', $resourceDeleteQuery->createFunction($activityQuery->getSQL())));
+			$resourceDeleteQuery->executeStatement();
+
+			$deleteQuery = $this->connection->getQueryBuilder();
+			$deleteQuery->delete('activity');
+			$this->applyConditions($deleteQuery, $conditions);
+			// Dont use chunked delete - let the DB handle the large row count natively
+			$deleteQuery->executeStatement();
+
+			$this->connection->commit();
+		} catch (\Throwable $e) {
+			$this->connection->rollBack();
+			throw $e;
+		}
 	}
 
 	/**
@@ -669,13 +827,15 @@ class Data {
 	 *
 	 * @param array $conditions List of [column, value, operator] tuples; operator defaults to '='
 	 * @psalm-param list<array{0: string, 1: mixed, 2?: string}> $conditions
+	 * @param IQueryBuilder|null $parameterQuery Query to bind the values to, when $query is embedded into it as a subquery
 	 */
-	private function applyConditions(IQueryBuilder $query, array $conditions): void {
+	private function applyConditions(IQueryBuilder $query, array $conditions, ?IQueryBuilder $parameterQuery = null): void {
+		$parameterQuery ??= $query;
 		foreach ($conditions as $condition) {
 			$column = $condition[0];
 			$value = $condition[1];
 			$operation = $condition[2] ?? '=';
-			$query->andWhere($query->expr()->comparison($column, $operation, $query->createNamedParameter($value)));
+			$query->andWhere($query->expr()->comparison($column, $operation, $parameterQuery->createNamedParameter($value)));
 		}
 	}
 
@@ -762,10 +922,16 @@ class Data {
 		$result->closeCursor();
 
 		$queryResult = 0;
+		$resourceDeleteQuery = $this->connection->getQueryBuilder();
+		$resourceDeleteQuery->delete('activity_resource');
+		$resourceDeleteQuery->where($resourceDeleteQuery->expr()->in('activity_id', $resourceDeleteQuery->createParameter('ids'), IQueryBuilder::PARAM_INT_ARRAY));
 		$deleteQuery = $this->connection->getQueryBuilder();
 		$deleteQuery->delete('activity');
 		$deleteQuery->where($deleteQuery->expr()->in('activity_id', $deleteQuery->createParameter('ids'), IQueryBuilder::PARAM_INT_ARRAY));
 		foreach (array_chunk($ids, 1000) as $chunk) {
+			// Remove the resources first, so an interrupted run leaves no orphans
+			$resourceDeleteQuery->setParameter('ids', $chunk, IQueryBuilder::PARAM_INT_ARRAY);
+			$resourceDeleteQuery->executeStatement();
 			$deleteQuery->setParameter('ids', $chunk, IQueryBuilder::PARAM_INT_ARRAY);
 			$queryResult += $deleteQuery->executeStatement();
 		}

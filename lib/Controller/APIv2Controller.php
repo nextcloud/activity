@@ -78,10 +78,10 @@ class APIv2Controller extends OCSController {
 
 	/**
 	 * @throws InvalidFilterException when the filter is invalid
-	 * @throws InvalidSearchCriteriaException when the search term or date range is invalid
+	 * @throws InvalidSearchCriteriaException when the search criteria are invalid
 	 * @throws \OutOfBoundsException when no user is given
 	 */
-	protected function validateParameters(string $filter, int $since, int $limit, bool $previews, string $objectType, int $objectId, string $sort, string $search = '', int $from = 0, int $to = 0, string $actor = ''): void {
+	protected function validateParameters(string $filter, int $since, int $limit, bool $previews, string $objectType, int $objectId, string $sort, string $search = '', int $from = 0, int $to = 0, string $actor = '', string $resourceType = '', string $resourceId = ''): void {
 		$this->filter = $filter;
 		if ($this->filter !== $this->data->validateFilter($this->filter)) {
 			throw new InvalidFilterException('Invalid filter');
@@ -92,7 +92,7 @@ class APIv2Controller extends OCSController {
 		$this->objectType = $objectType;
 		$this->objectId = $objectId;
 		$this->sort = \in_array($sort, ['asc', 'desc'], true) ? $sort : 'desc';
-		$this->searchCriteria = SearchCriteria::create($search, $from, $to, $actor);
+		$this->searchCriteria = SearchCriteria::create($search, $from, $to, $actor, $resourceType, $resourceId);
 
 		if (($this->objectType !== '' && $this->objectId === 0) || ($this->objectType === '' && $this->objectId !== 0)) {
 			// Only allowed together
@@ -114,10 +114,12 @@ class APIv2Controller extends OCSController {
 	 * @param int $from Only return activities at or after this Unix timestamp
 	 * @param int $to Only return activities at or before this Unix timestamp
 	 * @param string $actor Only return activities authored by this account
+	 * @param string $resource_type Only return activities linked to a resource of this type, e.g. `owner`
+	 * @param string $resource_id Only return activities linked to this resource. Requires $resource_type
 	 */
 	#[NoAdminRequired]
-	public function getDefault(int $since = 0, int $limit = 50, bool $previews = false, string $object_type = '', int $object_id = 0, string $sort = 'desc', string $search = '', int $from = 0, int $to = 0, string $actor = ''): DataResponse {
-		return $this->get('all', $since, $limit, $previews, $object_type, $object_id, $sort, $search, $from, $to, $actor);
+	public function getDefault(int $since = 0, int $limit = 50, bool $previews = false, string $object_type = '', int $object_id = 0, string $sort = 'desc', string $search = '', int $from = 0, int $to = 0, string $actor = '', string $resource_type = '', string $resource_id = ''): DataResponse {
+		return $this->get('all', $since, $limit, $previews, $object_type, $object_id, $sort, $search, $from, $to, $actor, $resource_type, $resource_id);
 	}
 
 	/**
@@ -125,10 +127,12 @@ class APIv2Controller extends OCSController {
 	 * @param int $from Only return activities at or after this Unix timestamp
 	 * @param int $to Only return activities at or before this Unix timestamp
 	 * @param string $actor Only return activities authored by this account
+	 * @param string $resource_type Only return activities linked to a resource of this type, e.g. `owner`
+	 * @param string $resource_id Only return activities linked to this resource. Requires $resource_type
 	 */
 	#[NoAdminRequired]
-	public function getFilter(string $filter, int $since = 0, int $limit = 50, bool $previews = false, string $object_type = '', int $object_id = 0, string $sort = 'desc', string $search = '', int $from = 0, int $to = 0, string $actor = ''): DataResponse {
-		return $this->get($filter, $since, $limit, $previews, $object_type, $object_id, $sort, $search, $from, $to, $actor);
+	public function getFilter(string $filter, int $since = 0, int $limit = 50, bool $previews = false, string $object_type = '', int $object_id = 0, string $sort = 'desc', string $search = '', int $from = 0, int $to = 0, string $actor = '', string $resource_type = '', string $resource_id = ''): DataResponse {
+		return $this->get($filter, $since, $limit, $previews, $object_type, $object_id, $sort, $search, $from, $to, $actor, $resource_type, $resource_id);
 	}
 
 	/**
@@ -159,6 +163,8 @@ class APIv2Controller extends OCSController {
 	 * @param int $days Length of the window, ending today, in the viewer's timezone
 	 * @param string $search Only count activities whose file path contains this
 	 * @param string $actor Only count activities authored by this account
+	 * @param string $resource_type Only count activities linked to a resource of this type
+	 * @param string $resource_id Only count activities linked to this resource. Requires $resource_type
 	 */
 	#[NoAdminRequired]
 	public function getHistogram(
@@ -168,6 +174,8 @@ class APIv2Controller extends OCSController {
 		string $actor = '',
 		string $object_type = '',
 		int $object_id = 0,
+		string $resource_type = '',
+		string $resource_id = '',
 	): DataResponse {
 		if ($filter !== $this->data->validateFilter($filter)) {
 			return new DataResponse([], Http::STATUS_NOT_FOUND);
@@ -181,7 +189,7 @@ class APIv2Controller extends OCSController {
 		$days = max(1, min(self::HISTOGRAM_MAX_DAYS, $days));
 
 		try {
-			$criteria = SearchCriteria::create($search, 0, 0, $actor);
+			$criteria = SearchCriteria::create($search, 0, 0, $actor, $resource_type, $resource_id);
 		} catch (InvalidSearchCriteriaException $e) {
 			return new DataResponse(['message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
@@ -250,9 +258,9 @@ class APIv2Controller extends OCSController {
 		return new DataResponse($filters);
 	}
 
-	protected function get(string $filter, int $since, int $limit, bool $previews, string $filterObjectType, int $filterObjectId, string $sort, string $search = '', int $from = 0, int $to = 0, string $actor = ''): DataResponse {
+	protected function get(string $filter, int $since, int $limit, bool $previews, string $filterObjectType, int $filterObjectId, string $sort, string $search = '', int $from = 0, int $to = 0, string $actor = '', string $resourceType = '', string $resourceId = ''): DataResponse {
 		try {
-			$this->validateParameters($filter, $since, $limit, $previews, $filterObjectType, $filterObjectId, $sort, $search, $from, $to, $actor);
+			$this->validateParameters($filter, $since, $limit, $previews, $filterObjectType, $filterObjectId, $sort, $search, $from, $to, $actor, $resourceType, $resourceId);
 		} catch (InvalidFilterException) {
 			return new DataResponse([], Http::STATUS_NOT_FOUND);
 		} catch (InvalidSearchCriteriaException $e) {
