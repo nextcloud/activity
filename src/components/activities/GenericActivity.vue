@@ -23,46 +23,24 @@
 			:timestamp="timestamp"
 			:ignoreSeconds="true"
 			data-testid="activity-date" />
-		<ul v-if="showPreviews" class="activity-entry__preview-wrapper">
-			<li
-				v-for="preview, index in activity.previews"
-				:key="preview.fileId ?? `preview-${index}`">
-				<component
-					:is="preview.link ? 'a' : 'span'"
-					class="activity-entry__preview"
-					:href="preview.link"
-					@click="handlePreviewClick($event, preview)">
-					<img
-						class="activity-entry__preview-image"
-						:class="{
-							'activity-entry__preview-mimetype': preview.isMimeTypeIcon,
-						}"
-						:src="preview.source"
-						:alt="preview.link ? t('activity', 'Open {filename}', { filename: preview.filename }) : ''">
-				</component>
-			</li>
-		</ul>
+		<ActivityPreviews
+			v-if="showPreviews && activity.previews.length > 0"
+			:previews="activity.previews" />
 	</li>
 </template>
 
 <script lang="ts">
-import type { IPreview } from '../../models/types.ts'
-
-import { File, Permission } from '@nextcloud/files'
-import { getRemoteURL, getRootPath } from '@nextcloud/files/dav'
-import { translate as t } from '@nextcloud/l10n'
-import { canView, getViewer } from '@nextcloud/viewer'
-import { defineComponent } from 'vue'
+import { defineAsyncComponent, defineComponent } from 'vue'
 import NcAvatar from '@nextcloud/vue/components/NcAvatar'
 import NcDateTime from '@nextcloud/vue/components/NcDateTime'
 import NcRichText from '@nextcloud/vue/components/NcRichText'
 import ActivityModel from '../../models/ActivityModel.js'
-import logger from '../../utils/logger.js'
 import { mapRichObjectsToRichArguments } from '../../utils/richObjects.js'
 
 export default defineComponent({
 	name: 'GenericActivity',
 	components: {
+		ActivityPreviews: defineAsyncComponent(() => import('./ActivityPreviews.vue')),
 		NcAvatar,
 		NcDateTime,
 		NcRichText,
@@ -131,42 +109,6 @@ export default defineComponent({
 			return ''
 		},
 	},
-
-	methods: {
-		t,
-
-		/**
-		 * Handle clicking a preview
-		 * Open it in the viewer when the viewer shows it, alone, or navigate to it
-		 *
-		 * @param event The click event
-		 * @param preview The preview to open
-		 */
-		handlePreviewClick(event: MouseEvent, preview: IPreview) {
-			if (!preview.filePath) {
-				return
-			}
-			// The activity says nothing of the permissions, so read only: the
-			// viewer then offers no edit it cannot save
-			const file = new File({
-				id: preview.fileId,
-				source: getRemoteURL() + getRootPath() + preview.filePath.replace(/^\/[^/]+\/files/, ''),
-				root: getRootPath(),
-				mime: preview.mimeType,
-				owner: null,
-				permissions: Permission.READ,
-				attributes: { hasPreview: !preview.isMimeTypeIcon },
-			})
-			if (!canView(file)) {
-				return
-			}
-			event.preventDefault()
-			event.stopPropagation()
-			getViewer().open([file], file).catch((error) => {
-				logger.error('Could not open the file in the viewer', { error })
-			})
-		},
-	},
 })
 </script>
 
@@ -230,37 +172,6 @@ export default defineComponent({
 		color: var(--color-text-lighter);
 		margin-left: 5px;
 		flex-shrink: 0;
-	}
-
-	&__preview-wrapper {
-		// Force next line
-		flex: 0 0 100%;
-		// Proper spacing
-		gap: 12px;
-		// align with content
-		padding-inline-start: 24px;
-		display: flex;
-		flex-wrap: wrap;
-	}
-
-	&__preview:hover {
-		opacity: .75;
-	}
-
-	&__preview-image {
-		height: 50px;
-		width: 50px;
-
-		// Only add borders for images, not for MIME types
-		&:not(.activity-entry__preview-mimetype) {
-			border: 2px solid var(--color-border);
-			border-radius: var(--border-radius-large);
-
-			&:hover {
-				border-color: var(--color-main-text);
-				outline: 2px solid var(--color-main-background);
-			}
-		}
 	}
 }
 </style>
