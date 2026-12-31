@@ -19,22 +19,27 @@ vi.mock('@nextcloud/viewer', () => ({
 
 /**
  * Show an activity with a preview of a file of alice's
+ *
+ * @param showPreviews Whether to display previews
+ * @param hasPreview Whether the activity contains a preview
  */
-function mountWithPreview() {
+function mountActivity(showPreviews = true, hasPreview = true) {
 	const activity = new ActivityModel({
 		...wsData.ocs.data[1],
-		previews: [{
-			link: 'http://localhost/index.php/f/776',
-			source: 'http://localhost/core/preview?fileId=776',
-			mimeType: 'image/jpeg',
-			isMimeTypeIcon: false,
-			fileId: 776,
-			filePath: '/alice/files/Photos/beach.jpg',
-			view: 'files',
-			filename: 'beach.jpg',
-		}],
+		previews: hasPreview
+			? [{
+					link: 'http://localhost/index.php/f/776',
+					source: 'http://localhost/core/preview?fileId=776',
+					mimeType: 'image/jpeg',
+					isMimeTypeIcon: false,
+					fileId: 776,
+					filePath: '/alice/files/Photos/beach.jpg',
+					view: 'files',
+					filename: 'beach.jpg',
+				}]
+			: [],
 	} as unknown as IRawActivity)
-	return mount(GenericActivity, { props: { activity, showPreviews: true } })
+	return mount(GenericActivity, { props: { activity, showPreviews } })
 }
 
 beforeEach(() => {
@@ -43,10 +48,20 @@ beforeEach(() => {
 	viewer.open.mockResolvedValue(undefined)
 })
 
-describe('a preview clicked', () => {
+describe('activity previews', () => {
+	it.each([
+		[false, true],
+		[true, false],
+	])('omits the preview list when showPreviews=%s and hasPreview=%s', async (showPreviews, hasPreview) => {
+		const wrapper = mountActivity(showPreviews, hasPreview)
+		await vi.dynamicImportSettled()
+		expect(wrapper.find('.activity-entry__preview-wrapper').exists()).toBe(false)
+	})
+
 	it('opens the file alone in the viewer', async () => {
 		viewer.canView.mockReturnValue(true)
-		const wrapper = mountWithPreview()
+		const wrapper = mountActivity()
+		await vi.dynamicImportSettled()
 
 		await wrapper.find('a.activity-entry__preview').trigger('click')
 
@@ -60,7 +75,8 @@ describe('a preview clicked', () => {
 
 	it('follows its link when the viewer does not show the file', async () => {
 		viewer.canView.mockReturnValue(false)
-		const wrapper = mountWithPreview()
+		const wrapper = mountActivity()
+		await vi.dynamicImportSettled()
 
 		await wrapper.find('a.activity-entry__preview').trigger('click')
 
