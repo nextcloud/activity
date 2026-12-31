@@ -17,8 +17,15 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('Has creation activity', async ({ page }) => {
+	const isActivityTabDefined = () => page.evaluate(() =>
+		customElements.get('activity-files-sidebar-tab') !== undefined,
+	)
+
+	expect(await isActivityTabDefined()).toBe(false)
+
 	await showActivityTab(page, 'welcome.txt')
 	await expect(page.locator('.activity-entry').last()).toContainText('You created')
+	expect(await isActivityTabDefined()).toBe(true)
 })
 
 test('Has favorite activity', async ({ page }) => {
