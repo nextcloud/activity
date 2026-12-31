@@ -6,15 +6,10 @@
 import LightningBolt from '@mdi/svg/svg/lightning-bolt.svg?raw'
 import { registerSidebarTab } from '@nextcloud/files'
 import { t } from '@nextcloud/l10n'
-import { defineAsyncComponent, defineCustomElement } from 'vue'
 
 const sidebarTabTag = 'activity-files-sidebar-tab'
 
 if (window.customElements.get(sidebarTabTag) === undefined) {
-	window.customElements.define(
-		sidebarTabTag,
-		defineCustomElement(defineAsyncComponent(() => import('./views/ActivityTab.vue')), { shadowRoot: false }),
-	)
 
 	registerSidebarTab({
 		id: 'activity',
@@ -22,6 +17,12 @@ if (window.customElements.get(sidebarTabTag) === undefined) {
 		displayName: t('activity', 'Activity'),
 		iconSvgInline: LightningBolt,
 		tagName: sidebarTabTag,
+		async onInit() {
+			const { default: ActivityTabElement } = await import('./sidebarElement.ts')
+			if (!window.customElements.get(sidebarTabTag)) {
+				window.customElements.define(sidebarTabTag, ActivityTabElement)
+			}
+		},
 		enabled() {
 			return true
 		},
