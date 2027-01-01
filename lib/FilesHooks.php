@@ -125,8 +125,8 @@ class FilesHooks {
 		if (!empty($favoriteUsers)) {
 			$favoriteUsers = array_intersect($users, $favoriteUsers);
 			if (!empty($favoriteUsers)) {
-				$filteredEmailUsers = array_merge($filteredEmailUsers, $this->userSettings->filterUsersBySetting($favoriteUsers, 'email', Files::TYPE_FAVORITE_CHANGED));
-				$filteredNotificationUsers = array_merge($filteredNotificationUsers, $this->userSettings->filterUsersBySetting($favoriteUsers, 'notification', Files::TYPE_FAVORITE_CHANGED));
+				$filteredEmailUsers = array_replace($filteredEmailUsers, $this->userSettings->filterUsersBySetting($favoriteUsers, 'email', Files::TYPE_FAVORITE_CHANGED));
+				$filteredNotificationUsers = array_replace($filteredNotificationUsers, $this->userSettings->filterUsersBySetting($favoriteUsers, 'notification', Files::TYPE_FAVORITE_CHANGED));
 			}
 		}
 
@@ -163,7 +163,7 @@ class FilesHooks {
 
 		// file can be shared using GroupFolders, including ACL check
 		if ($this->config->getSystemValueBool('activity_use_cached_mountpoints', false)) {
-			$affectedUsers = array_merge($affectedUsers, $this->getAffectedUsersFromCachedMounts($fileId));
+			$affectedUsers = array_replace($affectedUsers, $this->getAffectedUsersFromCachedMounts($fileId));
 		}
 
 		[$filteredEmailUsers, $filteredNotificationUsers]
@@ -360,7 +360,7 @@ class FilesHooks {
 
 		// file can be shared using GroupFolders, including ACL check
 		if ($this->config->getSystemValueBool('activity_use_cached_mountpoints', false)) {
-			$affectedUsers = array_merge($affectedUsers, $this->getAffectedUsersFromCachedMounts($fileId));
+			$affectedUsers = array_replace($affectedUsers, $this->getAffectedUsersFromCachedMounts($fileId));
 		}
 
 		[$filteredEmailUsers, $filteredNotificationUsers] = $this->getFileChangeActivitySettings($fileId, array_keys($affectedUsers));
@@ -421,7 +421,7 @@ class FilesHooks {
 		// file can be shared using GroupFolders, including ACL check
 		if ($this->config->getSystemValueBool('activity_use_cached_mountpoints', false)) {
 			$this->userMountCache->clear(); // clear cache for new data
-			$affectedUsers = array_merge($affectedUsers, $this->getAffectedUsersFromCachedMounts($fileId));
+			$affectedUsers = array_replace($affectedUsers, $this->getAffectedUsersFromCachedMounts($fileId));
 		}
 
 		$beforeUsers = array_keys($oldUsers);
